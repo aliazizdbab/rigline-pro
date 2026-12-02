@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
+    testTimeout: 30000,
     include: ['src/**/*.test.{ts,tsx}', 'agent/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
   },
 });

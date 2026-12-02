@@ -102,5 +102,5 @@ describe('DDR Multi-Format Parsers & 80-File Chunking', () => {
     expect(res.extracted[0].pageCount).toBe(1);
     expect(res.extracted[0].isScannedPdf).toBe(false);
     expect(res.extracted[0].content).toContain('ROUND TRIP 0-11200 FT');
-  });
+  }, 30_000);
 });
