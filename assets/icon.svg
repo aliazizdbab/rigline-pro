@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep industrial navy background gradient -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="45%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090E1A"/>
+    </linearGradient>
+
+    <!-- Subtle radial highlight behind derrick -->
+    <radialGradient id="glowCyan" cx="490" cy="400" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Oilfield amber metallic gradient -->
+    <linearGradient id="amberGrad" x1="250" y1="540" x2="774" y2="860" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="45%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+
+    <!-- Steel cyan structural gradient -->
+    <linearGradient id="cyanGrad" x1="300" y1="140" x2="660" y2="814" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+
+    <!-- Subtle outer rim sheen -->
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#1E293B" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded square industrial app badge -->
+  <rect x="24" y="24" width="976" height="976" rx="220" ry="220" fill="url(#bgGrad)"/>
+  <rect x="24" y="24" width="976" height="976" rx="220" ry="220" fill="url(#glowCyan)"/>
+  <rect x="34" y="34" width="956" height="956" rx="210" ry="210" fill="none" stroke="url(#rimGrad)" stroke-width="10"/>
+
+  <!-- Precision gauge tick ring -->
+  <circle cx="512" cy="512" r="412" fill="none" stroke="#38BDF8" stroke-opacity="0.14" stroke-width="6" stroke-dasharray="14 26"/>
+
+  <!-- Ground / rig floor datum bar -->
+  <rect x="172" y="814" width="680" height="24" rx="12" fill="#1E293B" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="4"/>
+
+  <!-- Symmetric Derrick A-frame centered on x=472 -->
+  <g stroke="url(#cyanGrad)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Left and right main mast legs -->
+    <path d="M292 814 L434 188" stroke-width="34"/>
+    <path d="M652 814 L510 188" stroke-width="34"/>
+
+    <!-- Crown platform cap -->
+    <path d="M402 188 L542 188" stroke-width="34"/>
+
+    <!-- Horizontal structural girts -->
+    <path d="M401 334 L543 334" stroke-width="20"/>
+    <path d="M364 496 L580 496" stroke-width="20"/>
+    <path d="M328 656 L616 656" stroke-width="20"/>
+
+    <!-- Symmetric X-bracing diagonals -->
+    <path d="M426 224 L540 330" stroke-width="15" stroke-opacity="0.9"/>
+    <path d="M518 224 L404 330" stroke-width="15" stroke-opacity="0.9"/>
+
+    <path d="M401 340 L576 492" stroke-width="15" stroke-opacity="0.9"/>
+    <path d="M543 340 L368 492" stroke-width="15" stroke-opacity="0.9"/>
+
+    <path d="M364 502 L612 652" stroke-width="15" stroke-opacity="0.9"/>
+    <path d="M580 502 L332 652" stroke-width="15" stroke-opacity="0.9"/>
+  </g>
+
+  <!-- Crown block sheave wheel at top -->
+  <circle cx="472" cy="186" r="46" fill="#0F172A" stroke="url(#amberGrad)" stroke-width="18"/>
+  <circle cx="472" cy="186" r="14" fill="#38BDF8"/>
+
+  <!-- Taut fast-line wire rope from crown sheave diagonally down to drawworks spool -->
+  <path d="M512 206 L720 510" stroke="url(#amberGrad)" stroke-width="22" stroke-linecap="round"/>
+
+  <!-- Multi-line drilling string-up down center of derrick -->
+  <line x1="454" y1="226" x2="454" y2="454" stroke="#F59E0B" stroke-width="12" stroke-linecap="round"/>
+  <line x1="472" y1="228" x2="472" y2="454" stroke="#FCD34D" stroke-width="12" stroke-linecap="round"/>
+  <line x1="490" y1="226" x2="490" y2="454" stroke="#F59E0B" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- Traveling block & hook inside derrick -->
+  <rect x="424" y="446" width="96" height="122" rx="22" fill="#0F172A" stroke="url(#amberGrad)" stroke-width="16"/>
+  <line x1="448" y1="484" x2="496" y2="484" stroke="#38BDF8" stroke-width="10" stroke-linecap="round"/>
+  <line x1="448" y1="510" x2="496" y2="510" stroke="#38BDF8" stroke-width="10" stroke-linecap="round"/>
+  <path d="M472 568 L472 606 C472 628 450 638 438 626" fill="none" stroke="url(#amberGrad)" stroke-width="16" stroke-linecap="round"/>
+
+  <!-- Heavy Wire-Rope Supply Reel / Spool Emblem (bottom right foreground) -->
+  <g>
+    <circle cx="678" cy="654" r="186" fill="#0F172A"/>
+    <circle cx="678" cy="654" r="168" fill="#1E293B" stroke="url(#amberGrad)" stroke-width="24"/>
+    <circle cx="678" cy="654" r="134" fill="none" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="10" stroke-dasharray="28 10"/>
+    <circle cx="678" cy="654" r="106" fill="none" stroke="#FCD34D" stroke-opacity="0.7" stroke-width="10"/>
+    <circle cx="678" cy="654" r="78" fill="#0F172A" stroke="url(#cyanGrad)" stroke-width="14"/>
+    <line x1="678" y1="576" x2="678" y2="732" stroke="#38BDF8" stroke-width="12" stroke-linecap="round"/>
+    <line x1="600" y1="654" x2="756" y2="654" stroke="#38BDF8" stroke-width="12" stroke-linecap="round"/>
+    <circle cx="678" cy="654" r="32" fill="url(#amberGrad)"/>
+    <circle cx="678" cy="654" r="13" fill="#0F172A"/>
+  </g>
+</svg>

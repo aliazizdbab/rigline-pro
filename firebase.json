@@ -1,0 +1,21 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "RigLine Pro",
+        "supportEmail": "aliazizdbab@gmail.com",
+        "authorizedRedirectUris": [
+          "https://rigline-pro-app.firebaseapp.com/__/auth/handler",
+          "http://localhost:5173",
+          "http://localhost",
+          "https://localhost"
+        ]
+      }
+    }
+  }
+}

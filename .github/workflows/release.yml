@@ -1,0 +1,266 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag (defaults to v<package.json version>)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows NSIS Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Package Windows NSIS installer
+        run: npx electron-builder --win --publish never
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          if-no-files-found: error
+          path: |
+            release/RigLine-Pro-Setup-*.exe
+            release/latest.yml
+            release/*.blockmap
+
+  build-android:
+    name: Build Signed Android Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve version & versionCode
+        id: meta
+        shell: bash
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            RAW_TAG="${{ github.event.inputs.tag }}"
+            VERSION="${RAW_TAG#v}"
+            TAG="v${VERSION}"
+          else
+            VERSION="${PKG_VERSION}"
+            TAG="v${VERSION}"
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${VERSION%%-*}"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-0}
+          PATCH=${PATCH:-0}
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${VERSION}, versionCode=${VERSION_CODE}, tag=${TAG}"
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        shell: bash
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android Release Keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > android/app/rigline-release.keystore
+            printf "storeFile=rigline-release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+              "${ANDROID_KEYSTORE_PASSWORD}" \
+              "${ANDROID_KEY_ALIAS}" \
+              "${ANDROID_KEY_PASSWORD}" > android/keystore.properties
+            echo "Release keystore configured."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; APK may be unsigned."
+          fi
+
+      - name: Assemble Android Release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RIGLINE_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          RIGLINE_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PappVersionName="${RIGLINE_VERSION_NAME}" \
+            -PappVersionCode="${RIGLINE_VERSION_CODE}" \
+            -PversionName="${RIGLINE_VERSION_NAME}" \
+            -PversionCode="${RIGLINE_VERSION_CODE}"
+
+      - name: Package APK and generate android-latest.json
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p release-android
+          APK_SRC=""
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          elif [ -f "android/app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+            APK_SRC="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          else
+            APK_SRC=$(find android/app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "${APK_SRC}" ] || [ ! -f "${APK_SRC}" ]; then
+            echo "::error::Could not locate built release APK"
+            exit 1
+          fi
+
+          export ASSET_NAME="RigLine-Pro-${VERSION}.apk"
+          cp "${APK_SRC}" "release-android/${ASSET_NAME}"
+          export SHA256=$(sha256sum "release-android/${ASSET_NAME}" | awk '{print $1}')
+          export PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          export DOWNLOAD_URL="https://github.com/aliazizdbab/rigline-pro/releases/download/${TAG}/${ASSET_NAME}"
+
+          node -e "
+            const fs = require('fs');
+            const manifest = {
+              version: process.env.VERSION,
+              versionCode: Number(process.env.VERSION_CODE),
+              tag: process.env.TAG,
+              assetName: process.env.ASSET_NAME,
+              downloadUrl: process.env.DOWNLOAD_URL,
+              sha256: process.env.SHA256,
+              releaseNotes: 'RigLine Pro ' + process.env.TAG + ' release.',
+              publishedAt: process.env.PUBLISHED_AT
+            };
+            fs.writeFileSync('release-android/android-latest.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
+          cat release-android/android-latest.json
+
+      - name: Upload Android release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          if-no-files-found: error
+          path: |
+            release-android/RigLine-Pro-*.apk
+            release-android/android-latest.json
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - build-windows
+      - build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: release
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            RAW_TAG="${{ github.event.inputs.tag }}"
+            TAG="v${RAW_TAG#v}"
+          else
+            PKG_VERSION=$(node -p "require('./package.json').version")
+            TAG="v${PKG_VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: release-assets
+
+      - name: List release assets
+        run: ls -la release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: RigLine Pro ${{ steps.release.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: release-assets/*

@@ -1,0 +1,36 @@
+appId: com.riglinepro.app
+productName: RigLine Pro
+copyright: Copyright © 2026 RigLine Pro
+
+directories:
+  output: release
+  buildResources: assets
+
+files:
+  - "dist/**/*"
+  - "electron/**/*"
+  - "assets/icon.ico"
+  - "assets/icon.png"
+  - "package.json"
+
+publish:
+  - provider: github
+    owner: aliazizdbab
+    repo: rigline-pro
+    releaseType: release
+
+win:
+  target:
+    - nsis
+  icon: assets/icon.ico
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: RigLine Pro
+  artifactName: RigLine-Pro-Setup-${version}.exe
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  installerHeaderIcon: assets/icon.ico

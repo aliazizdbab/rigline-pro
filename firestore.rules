@@ -1,0 +1,939 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — RigLine Pro
+// ===============================================================
+//
+// Database: Cloud Firestore Standard (Native mode) "(default)"
+// Project:  rigline-pro-app
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - updatedAt: string (required, ISO 8601 / YYYY-MM-DD, 10..40 chars)
+//   - language: string (optional, enum: 'en' | 'ar')
+//   - unitSystem: string (optional, enum: 'imperial' | 'metric')
+//   - theme: string (optional, enum: 'dark' | 'light')
+//   - autoCheckUpdates: bool (optional)
+//   - companyName: string (optional, 0..160 chars)
+//   - companyLogoDataUrl: string (optional, empty or raster image base64 data URL, <= 350000 chars)
+//   - reportLanguage: string (optional, enum: 'en' | 'ar')
+//   - activeWorkspaceId: string (optional, 0..128 chars)
+//   - email: string (optional, empty or valid email <= 254 chars)
+//   - displayName: string (optional, 0..120 chars)
+// Access: Strictly owner-only (PII protected).
+//
+// Collection: workspaces
+// Document ID: {workspaceId}
+// Fields:
+//   - id: string (required, immutable, == workspaceId, 1..128 chars)
+//   - name: string (required, 1..120 chars)
+//   - companyName: string (required, 0..160 chars)
+//   - companyLogoDataUrl: string (optional, empty or raster image base64 data URL, <= 350000 chars)
+//   - ownerUid: string (required, immutable, 1..128 chars, always in memberUids & members as 'admin')
+//   - inviteCode: string (required, 6..40 chars, [A-Za-z0-9_-])
+//   - createdAt: string (required, immutable, ISO 8601 / YYYY-MM-DD)
+//   - updatedAt: string (required, ISO 8601 / YYYY-MM-DD)
+//   - memberUids: list<string> (required, 1..100 unique UIDs, exact 1-to-1 sync with members keys)
+//   - members: map<uid, WorkspaceMember> (required, 1..100 entries)
+//       WorkspaceMember: { uid, email, displayName, role ('admin'|'editor'|'viewer'), joinedAt }
+//   - lastUsedInviteCode: string (optional, format "<uid>:<code>", 8..170 chars, self-join proof)
+//   - lastModifiedMemberUid: string (optional, 1..128 chars, target UID when admin updates a member entry)
+// Access: Read by members; create by owner; update via 3 tightly scoped paths
+//         (admin update, invite-verified self-join, non-owner self-leave); delete by owner only.
+//
+// Collection: workspaceInvites
+// Document ID: {code} (high-entropy invite code, 6..40 chars, [A-Za-z0-9_-])
+// Fields:
+//   - code: string (required, immutable, == {code}, 6..40 chars)
+//   - workspaceId: string (required, immutable, 1..128 chars)
+//   - workspaceName: string (required, 1..120 chars)
+//   - role: string (required, enum: 'admin' | 'editor' | 'viewer')
+//   - createdByUid: string (required, immutable, == auth.uid on create)
+//   - createdAt: string (required, immutable, ISO 8601 / YYYY-MM-DD)
+//   - expiresAt: string (optional, ISO 8601 / YYYY-MM-DD)
+//   - active: bool (required)
+//   - invitedEmail: string (optional, empty or valid email <= 254 chars)
+// Access: get by authenticated user (email-restricted invites limited to matching email or admin);
+//         list/create/update/delete strictly by current admin of workspaceId.
+//
+// Subcollection: workspaces/{workspaceId}/rigs/{rigId}
+// Fields:
+//   - id (req, immutable, == rigId), workspaceId (req, immutable, == workspaceId),
+//     name (req, 1..120), wellName (req, 0..160), contractorName (opt, 0..160),
+//     derrickHeightFt (req, 1..500), drumDiameterIn (req, 1..120),
+//     travelingBlockWeightLbs (req, 0..2000000), stringUpLengthFt (req, 0..50000),
+//     numberOfLines (req, int 2..24), defaultStandLengthFt (req, 1..300),
+//     defaultDrillingFactor (req, 2 | 3), activeReelId (opt, 0..128),
+//     createdAt (req, immutable), updatedAt (req).
+// Access: Read by workspace members; write by workspace admins only.
+//
+// Subcollection: workspaces/{workspaceId}/reels/{reelId}
+// Fields:
+//   - id (req, immutable, == reelId), workspaceId (req, immutable, == workspaceId),
+//     rigId (req, immutable, 1..128), serialNumber (req, 1..120), manufacturer (opt, 0..120),
+//     ropeDiameterIn (req, 0.25..10), construction (req, 1..80), grade (req, 1..80),
+//     initialLengthFt (req, 1..100000), remainingLengthFt (req, 0..initialLengthFt),
+//     totalCutFt (req, 0..100000), accumulatedSlipFtUnCut (req, 0..100000),
+//     totalTonMiles (req, 0..100000000), tonMilesSinceLastSlip (req, 0..100000000),
+//     tonMilesSinceLastCut (req, 0..100000000), slipsSinceLastCut (req, int 0..100000),
+//     installedDate (req), retiredDate (opt), status (req, 'active'|'archived'),
+//     program (req, SlipCutProgram map), notes (opt, 0..2000),
+//     createdAt (req, immutable), updatedAt (req).
+// Access: Read by members; create/delete by admins; update by admins OR by editors
+//         restricted exclusively to the 7 operational counter fields + updatedAt.
+//
+// Subcollection: workspaces/{workspaceId}/bhaPresets/{presetId}
+// Fields:
+//   - id (req, immutable, == presetId), workspaceId (opt, immutable if set, == workspaceId),
+//     rigId (req, 1..128), name (req, 1..120), drillPipeWeightLbFt (req, 0..500),
+//     standLengthFt (req, 1..300), sections (req, list<BhaSection>, max 25 items),
+//     notes (opt, 0..2000), updatedAt (req).
+// Access: Read by members; create/update/delete by admins or editors.
+//
+// Subcollection: workspaces/{workspaceId}/operations/{opId}
+// Fields:
+//   - id (req, immutable, == opId), workspaceId (req, immutable, == workspaceId),
+//     rigId (req), reelId (req), wellName (req, 0..160), timestamp (req),
+//     tour (req, 'day'|'night'), operationType (req, enum), isOneWay (opt, bool),
+//     inputMode (req, 'bha'|'quick'|'cycles'|'manual'),
+//     depthFromFt (req, 0..100000), depthToFt (req, 0..100000),
+//     standLengthFt (req, 0..300), mudWeightPpg (req, 0..40),
+//     buoyancyFactor (req, 0.01..1.5), drillPipeWeightLbFt (req, 0..500),
+//     buoyedPipeWeightLbFt (req, 0..500), travelingBlockWeightLbs (req, 0..2000000),
+//     excessBhaWeightLbs (req, -1000000..5000000), drillingFactor (opt, 2|3),
+//     bhaSections (opt, list<BhaSection>, max 25 items), cycleCount (opt, 0..1000000),
+//     strokeLengthFt (opt, 0..1000), hookLoadLbs (opt, 0..5000000),
+//     tonMiles (req, 0..10000000), cumulativeReelTonMiles (req, 0..100000000),
+//     tonMilesSinceLastSlipAfter (req, 0..100000000), tonMilesSinceLastCutAfter (req, 0..100000000),
+//     notes (opt, 0..2000), createdByUid (req, immutable, == auth.uid on create),
+//     createdByName (req, 0..120).
+// Access: Read by members; create by admin/editor; update/delete by admin or creator editor.
+//
+// Subcollection: workspaces/{workspaceId}/slipCuts/{eventId}
+// Fields:
+//   - id (req, immutable, == eventId), workspaceId (req, immutable, == workspaceId),
+//     rigId (req), reelId (req), timestamp (req), tour (req, 'day'|'night'),
+//     action (req, 'slip'|'slip_and_cut'), slippedLengthFt (req, 0..10000),
+//     cutLengthFt (req, 0..10000; must be 0 when action == 'slip'),
+//     tonMilesAtEvent (req, 0..100000000), tonMilesSincePrevSlip (req, 0..100000000),
+//     tonMilesSincePrevCut (req, 0..100000000), remainingLengthAfterFt (req, 0..100000),
+//     averageTonMilesPerFtCut (opt, 0..10000000), notes (opt, 0..2000),
+//     createdByUid (req, immutable, == auth.uid on create), createdByName (req, 0..120).
+// Access: Read by members; create by admin/editor; update/delete by admin only (audit trail).
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Schema Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner(field) {
+      return isAuthenticated() && request.auth.uid == resource.data[field];
+    }
+
+    function uidUnchanged(field) {
+      return field in request.resource.data &&
+        request.resource.data[field] == request.auth.uid;
+    }
+
+    function uidNotModified(field) {
+      return field in request.resource.data &&
+        field in resource.data &&
+        request.resource.data[field] == resource.data[field];
+    }
+
+    function hasAuthEmail() {
+      return isAuthenticated() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Value & Primitive Type Validators
+    // ===============================================================
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Finite numeric range check (NaN and +/-Infinity fail comparisons in CEL)
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidNumberRange(data[field], minVal, maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isOptionalEmail(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        isValidEmail(data[field]);
+    }
+
+    // Validates YYYY-MM-DD or ISO 8601 datetime strings (format check, bounded length)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:\\d{2})?)?$");
+    }
+
+    function isOptionalDateString(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        isValidDateString(data[field]);
+    }
+
+    // Raster image base64 data URL (blocks SVG/HTML/JS XSS & >350KB DoS without full-body regex)
+    function isValidLogoDataUrl(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() >= 24 && val.size() <= 350000 &&
+          (val[0:22] == 'data:image/png;base64,' ||
+           val[0:23] == 'data:image/jpeg;base64,' ||
+           val[0:22] == 'data:image/jpg;base64,' ||
+           val[0:23] == 'data:image/webp;base64,' ||
+           val[0:22] == 'data:image/gif;base64,'))
+      );
+    }
+
+    function isOptionalLogoDataUrl(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidLogoDataUrl(data[field]);
+    }
+
+    function isValidIdSegment(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen &&
+        val.matches("^[A-Za-z0-9_.-]+$");
+    }
+
+    function isValidInviteCode(val) {
+      return val is string &&
+        val.size() >= 6 &&
+        val.size() <= 40 &&
+        val.matches("^[A-Za-z0-9_-]{6,40}$");
+    }
+
+    function isValidRole(role) {
+      return role in ['admin', 'editor', 'viewer'];
+    }
+
+    function isValidTour(tour) {
+      return tour in ['day', 'night'];
+    }
+
+    // ===============================================================
+    // Workspace RBAC Helpers (Single Parent Lookup + Orphan Guard)
+    // ===============================================================
+
+    function hasWorkspaceRole(workspaceId, allowedRoles) {
+      let ws = get(/databases/$(database)/documents/workspaces/$(workspaceId));
+      return isAuthenticated() &&
+        isValidIdSegment(workspaceId, 1, 128) &&
+        ws != null &&
+        ws.data != null &&
+        request.auth.uid in ws.data.memberUids &&
+        request.auth.uid in ws.data.members &&
+        ws.data.members[request.auth.uid].role in allowedRoles;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return hasWorkspaceRole(workspaceId, ['admin', 'editor', 'viewer']);
+    }
+
+    function isWorkspaceEditorOrAdmin(workspaceId) {
+      return hasWorkspaceRole(workspaceId, ['admin', 'editor']);
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return hasWorkspaceRole(workspaceId, ['admin']);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update)
+    // ===============================================================
+
+    // 1. User Preferences & Active Workspace Pointer
+    function isValidUserDoc(data) {
+      return hasOnlyAllowedFields([
+          'language', 'unitSystem', 'theme', 'autoCheckUpdates',
+          'companyName', 'companyLogoDataUrl', 'reportLanguage',
+          'activeWorkspaceId', 'email', 'displayName', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['updatedAt']) &&
+        isValidDateString(data.updatedAt) &&
+        (!('language' in data) || data.language == null || data.language in ['en', 'ar']) &&
+        (!('unitSystem' in data) || data.unitSystem == null || data.unitSystem in ['imperial', 'metric']) &&
+        (!('theme' in data) || data.theme == null || data.theme in ['dark', 'light']) &&
+        isOptionalBool(data, 'autoCheckUpdates') &&
+        isOptionalString(data, 'companyName', 0, 160) &&
+        isOptionalLogoDataUrl(data, 'companyLogoDataUrl') &&
+        (!('reportLanguage' in data) || data.reportLanguage == null || data.reportLanguage in ['en', 'ar']) &&
+        isOptionalString(data, 'activeWorkspaceId', 0, 128) &&
+        isOptionalEmail(data, 'email') &&
+        isOptionalString(data, 'displayName', 0, 120);
+    }
+
+    // 2. Workspace & Member Roster
+    function isValidWorkspaceMember(member, expectedUid) {
+      return member is map &&
+        member.keys().hasAll(['uid', 'email', 'displayName', 'role', 'joinedAt']) &&
+        member.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'joinedAt']) &&
+        member.uid is string &&
+        member.uid == expectedUid &&
+        member.uid.size() >= 1 &&
+        member.uid.size() <= 128 &&
+        member.email is string &&
+        (member.email == '' || isValidEmail(member.email)) &&
+        isBoundedString(member.displayName, 120) &&
+        isValidRole(member.role) &&
+        isValidDateString(member.joinedAt);
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return hasOnlyAllowedFields([
+          'id', 'name', 'companyName', 'companyLogoDataUrl', 'ownerUid',
+          'inviteCode', 'createdAt', 'updatedAt', 'memberUids', 'members',
+          'lastUsedInviteCode', 'lastModifiedMemberUid'
+        ]) &&
+        hasRequiredFields([
+          'id', 'name', 'companyName', 'ownerUid', 'inviteCode',
+          'createdAt', 'updatedAt', 'memberUids', 'members'
+        ]) &&
+        isValidIdSegment(workspaceId, 1, 128) &&
+        data.id is string &&
+        data.id == workspaceId &&
+        isNonEmptyString(data.name, 1, 120) &&
+        isBoundedString(data.companyName, 160) &&
+        isOptionalLogoDataUrl(data, 'companyLogoDataUrl') &&
+        isNonEmptyString(data.ownerUid, 1, 128) &&
+        isValidInviteCode(data.inviteCode) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt) &&
+        data.memberUids is list &&
+        data.memberUids.size() >= 1 &&
+        data.memberUids.size() <= 100 &&
+        data.members is map &&
+        data.members.size() >= 1 &&
+        data.members.size() <= 100 &&
+        data.memberUids.size() == data.members.size() &&
+        data.memberUids.toSet() == data.members.keys().toSet() &&
+        data.ownerUid in data.memberUids &&
+        data.ownerUid in data.members &&
+        isValidWorkspaceMember(data.members[data.ownerUid], data.ownerUid) &&
+        data.members[data.ownerUid].role == 'admin' &&
+        isOptionalString(data, 'lastUsedInviteCode', 8, 170) &&
+        isOptionalString(data, 'lastModifiedMemberUid', 1, 128);
+    }
+
+    // Path 2(a): Admin update (metadata edits, member removal, or validated single-member role update)
+    function isWorkspaceAdminUpdate() {
+      let oldData = resource.data;
+      let newData = request.resource.data;
+      let membersDiff = newData.members.diff(oldData.members);
+      return request.auth.uid in oldData.memberUids &&
+        request.auth.uid in oldData.members &&
+        oldData.members[request.auth.uid].role == 'admin' &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt', 'lastUsedInviteCode']) &&
+        // Owner cannot be removed or downgraded (also enforced in isValidWorkspace)
+        oldData.ownerUid in newData.memberUids &&
+        oldData.ownerUid in newData.members &&
+        newData.members[oldData.ownerUid].role == 'admin' &&
+        // Admins cannot inject arbitrary new UIDs without invite consent
+        membersDiff.addedKeys().size() == 0 &&
+        oldData.memberUids.hasAll(newData.memberUids) &&
+        // Every modified member entry must be explicitly validated
+        (
+          membersDiff.changedKeys().size() == 0 ||
+          (
+            membersDiff.changedKeys().hasOnly([request.auth.uid]) &&
+            request.auth.uid in newData.members &&
+            isValidWorkspaceMember(newData.members[request.auth.uid], request.auth.uid) &&
+            newData.members[request.auth.uid].joinedAt == oldData.members[request.auth.uid].joinedAt
+          ) ||
+          (
+            'lastModifiedMemberUid' in newData &&
+            newData.lastModifiedMemberUid is string &&
+            membersDiff.changedKeys().hasOnly([newData.lastModifiedMemberUid]) &&
+            newData.lastModifiedMemberUid in newData.members &&
+            newData.lastModifiedMemberUid in oldData.members &&
+            isValidWorkspaceMember(
+              newData.members[newData.lastModifiedMemberUid],
+              newData.lastModifiedMemberUid
+            ) &&
+            newData.members[newData.lastModifiedMemberUid].joinedAt ==
+              oldData.members[newData.lastModifiedMemberUid].joinedAt &&
+            newData.members[newData.lastModifiedMemberUid].email ==
+              oldData.members[newData.lastModifiedMemberUid].email
+          )
+        );
+    }
+
+    // Helper: validates an invite document against a joining user & workspace
+    function isValidInviteForJoin(code, workspaceId, newMemberRole) {
+      let invite = get(/databases/$(database)/documents/workspaceInvites/$(code));
+      return isValidInviteCode(code) &&
+        invite != null &&
+        invite.data != null &&
+        invite.data.active == true &&
+        invite.data.workspaceId == workspaceId &&
+        newMemberRole == invite.data.role &&
+        (
+          !('invitedEmail' in invite.data) ||
+          invite.data.invitedEmail == null ||
+          invite.data.invitedEmail == '' ||
+          (hasAuthEmail() && invite.data.invitedEmail.lower() == request.auth.token.email.lower())
+        );
+    }
+
+    // Path 2(b): Self-join via active invite code bound to joining UID ("<uid>:<code>")
+    function isWorkspaceSelfJoin(workspaceId) {
+      let oldData = resource.data;
+      let newData = request.resource.data;
+      let membersDiff = newData.members.diff(oldData.members);
+      let claimParts = ('lastUsedInviteCode' in newData && newData.lastUsedInviteCode is string)
+        ? newData.lastUsedInviteCode.split(':')
+        : [];
+      return !(request.auth.uid in oldData.memberUids) &&
+        !(request.auth.uid in oldData.members) &&
+        newData.diff(oldData).affectedKeys().hasOnly([
+          'memberUids', 'members', 'updatedAt', 'lastUsedInviteCode'
+        ]) &&
+        claimParts.size() == 2 &&
+        claimParts[0] == request.auth.uid &&
+        newData.memberUids.size() == oldData.memberUids.size() + 1 &&
+        newData.memberUids.hasAll(oldData.memberUids) &&
+        request.auth.uid in newData.memberUids &&
+        membersDiff.addedKeys().hasOnly([request.auth.uid]) &&
+        membersDiff.addedKeys().size() == 1 &&
+        membersDiff.removedKeys().size() == 0 &&
+        membersDiff.changedKeys().size() == 0 &&
+        isValidWorkspaceMember(newData.members[request.auth.uid], request.auth.uid) &&
+        (!hasAuthEmail() ||
+          newData.members[request.auth.uid].email == '' ||
+          newData.members[request.auth.uid].email.lower() == request.auth.token.email.lower()) &&
+        isValidInviteForJoin(claimParts[1], workspaceId, newData.members[request.auth.uid].role);
+    }
+
+    // Path 2(c): Non-owner member self-leave
+    function isWorkspaceSelfLeave() {
+      let oldData = resource.data;
+      let newData = request.resource.data;
+      let membersDiff = newData.members.diff(oldData.members);
+      return request.auth.uid != oldData.ownerUid &&
+        request.auth.uid in oldData.memberUids &&
+        request.auth.uid in oldData.members &&
+        newData.diff(oldData).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt']) &&
+        newData.memberUids.size() == oldData.memberUids.size() - 1 &&
+        oldData.memberUids.hasAll(newData.memberUids) &&
+        !(request.auth.uid in newData.memberUids) &&
+        membersDiff.removedKeys().hasOnly([request.auth.uid]) &&
+        membersDiff.removedKeys().size() == 1 &&
+        membersDiff.addedKeys().size() == 0 &&
+        membersDiff.changedKeys().size() == 0;
+    }
+
+    // 3. Workspace Invites
+    function isValidWorkspaceInvite(data, code) {
+      return hasOnlyAllowedFields([
+          'code', 'workspaceId', 'workspaceName', 'role',
+          'createdByUid', 'createdAt', 'expiresAt', 'active', 'invitedEmail'
+        ]) &&
+        hasRequiredFields([
+          'code', 'workspaceId', 'workspaceName', 'role',
+          'createdByUid', 'createdAt', 'active'
+        ]) &&
+        isValidInviteCode(code) &&
+        data.code is string &&
+        data.code == code &&
+        isValidIdSegment(data.workspaceId, 1, 128) &&
+        isNonEmptyString(data.workspaceName, 1, 120) &&
+        isValidRole(data.role) &&
+        isNonEmptyString(data.createdByUid, 1, 128) &&
+        isValidDateString(data.createdAt) &&
+        isOptionalDateString(data, 'expiresAt') &&
+        data.active is bool &&
+        isOptionalEmail(data, 'invitedEmail');
+    }
+
+    // 4a. Rigs
+    function isValidRig(data, workspaceId, rigId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'name', 'wellName', 'contractorName',
+          'derrickHeightFt', 'drumDiameterIn', 'travelingBlockWeightLbs',
+          'stringUpLengthFt', 'numberOfLines', 'defaultStandLengthFt',
+          'defaultDrillingFactor', 'activeReelId', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'name', 'wellName',
+          'derrickHeightFt', 'drumDiameterIn', 'travelingBlockWeightLbs',
+          'stringUpLengthFt', 'numberOfLines', 'defaultStandLengthFt',
+          'defaultDrillingFactor', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == rigId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.name, 1, 120) &&
+        isBoundedString(data.wellName, 160) &&
+        isOptionalString(data, 'contractorName', 0, 160) &&
+        isValidNumberRange(data.derrickHeightFt, 1, 500) &&
+        isValidNumberRange(data.drumDiameterIn, 1, 120) &&
+        isValidNumberRange(data.travelingBlockWeightLbs, 0, 2000000) &&
+        isValidNumberRange(data.stringUpLengthFt, 0, 50000) &&
+        isValidIntRange(data.numberOfLines, 2, 24) &&
+        isValidNumberRange(data.defaultStandLengthFt, 1, 300) &&
+        data.defaultDrillingFactor in [2, 3] &&
+        isOptionalString(data, 'activeReelId', 0, 128) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // 4b. Reels & Embedded SlipCutProgram
+    function isValidSlipCutProgram(prog) {
+      return prog is map &&
+        prog.keys().hasAll([
+          'targetTonMilesPerSlip', 'slipLengthFt', 'targetTonMilesPerCut',
+          'cutLengthFt', 'slipsBeforeCut', 'warningThresholdPct',
+          'safetyFactor', 'minReserveLengthFt', 'useApiRecommendation'
+        ]) &&
+        prog.keys().hasOnly([
+          'targetTonMilesPerSlip', 'slipLengthFt', 'targetTonMilesPerCut',
+          'cutLengthFt', 'slipsBeforeCut', 'warningThresholdPct',
+          'safetyFactor', 'minReserveLengthFt', 'useApiRecommendation'
+        ]) &&
+        isValidNumberRange(prog.targetTonMilesPerSlip, 0, 1000000) &&
+        isValidNumberRange(prog.slipLengthFt, 0, 10000) &&
+        isValidNumberRange(prog.targetTonMilesPerCut, 0, 1000000) &&
+        isValidNumberRange(prog.cutLengthFt, 0, 10000) &&
+        isValidIntRange(prog.slipsBeforeCut, 0, 1000) &&
+        isValidNumberRange(prog.warningThresholdPct, 0, 100) &&
+        isValidNumberRange(prog.safetyFactor, 0.5, 20) &&
+        isValidNumberRange(prog.minReserveLengthFt, 0, 100000) &&
+        prog.useApiRecommendation is bool;
+    }
+
+    function isValidReel(data, workspaceId, reelId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'serialNumber', 'manufacturer',
+          'ropeDiameterIn', 'construction', 'grade', 'initialLengthFt',
+          'remainingLengthFt', 'totalCutFt', 'accumulatedSlipFtUnCut',
+          'totalTonMiles', 'tonMilesSinceLastSlip', 'tonMilesSinceLastCut',
+          'slipsSinceLastCut', 'installedDate', 'retiredDate', 'status',
+          'program', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'rigId', 'serialNumber', 'ropeDiameterIn',
+          'construction', 'grade', 'initialLengthFt', 'remainingLengthFt',
+          'totalCutFt', 'accumulatedSlipFtUnCut', 'totalTonMiles',
+          'tonMilesSinceLastSlip', 'tonMilesSinceLastCut', 'slipsSinceLastCut',
+          'installedDate', 'status', 'program', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == reelId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.rigId, 1, 128) &&
+        isNonEmptyString(data.serialNumber, 1, 120) &&
+        isOptionalString(data, 'manufacturer', 0, 120) &&
+        isValidNumberRange(data.ropeDiameterIn, 0.25, 10) &&
+        isNonEmptyString(data.construction, 1, 80) &&
+        isNonEmptyString(data.grade, 1, 80) &&
+        isValidNumberRange(data.initialLengthFt, 1, 100000) &&
+        isValidNumberRange(data.remainingLengthFt, 0, 100000) &&
+        data.remainingLengthFt <= data.initialLengthFt &&
+        isValidNumberRange(data.totalCutFt, 0, 100000) &&
+        isValidNumberRange(data.accumulatedSlipFtUnCut, 0, 100000) &&
+        isValidNumberRange(data.totalTonMiles, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSinceLastSlip, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSinceLastCut, 0, 100000000) &&
+        isValidIntRange(data.slipsSinceLastCut, 0, 100000) &&
+        isValidDateString(data.installedDate) &&
+        isOptionalDateString(data, 'retiredDate') &&
+        data.status in ['active', 'archived'] &&
+        isValidSlipCutProgram(data.program) &&
+        isOptionalString(data, 'notes', 0, 2000) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // 4c. Deep BHA Section Inspection (up to 25 sections, bounded expression cost)
+    function isValidBhaSection(sec) {
+      return sec is map &&
+        sec.keys().hasAll(['id', 'name', 'type', 'lengthFt']) &&
+        sec.keys().hasOnly([
+          'id', 'name', 'type', 'lengthFt', 'weightPerFtLbs', 'totalWeightLbs'
+        ]) &&
+        isNonEmptyString(sec.id, 1, 128) &&
+        isBoundedString(sec.name, 120) &&
+        sec.type in ['drill_pipe', 'hwdp', 'drill_collar', 'tool'] &&
+        isValidNumberRange(sec.lengthFt, 0, 50000) &&
+        isOptionalNumberRange(sec, 'weightPerFtLbs', 0, 2000) &&
+        isOptionalNumberRange(sec, 'totalWeightLbs', 0, 2000000);
+    }
+
+    function isValidBhaSectionAt(list, idx) {
+      return idx >= list.size() || isValidBhaSection(list[idx]);
+    }
+
+    function isValidBhaSectionBatch5(list, base) {
+      return isValidBhaSectionAt(list, base) &&
+        isValidBhaSectionAt(list, base + 1) &&
+        isValidBhaSectionAt(list, base + 2) &&
+        isValidBhaSectionAt(list, base + 3) &&
+        isValidBhaSectionAt(list, base + 4);
+    }
+
+    function isValidBhaSections(list) {
+      return list is list &&
+        list.size() <= 25 &&
+        isValidBhaSectionBatch5(list, 0) &&
+        isValidBhaSectionBatch5(list, 5) &&
+        isValidBhaSectionBatch5(list, 10) &&
+        isValidBhaSectionBatch5(list, 15) &&
+        isValidBhaSectionBatch5(list, 20);
+    }
+
+    function isValidBhaPreset(data, workspaceId, presetId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'name',
+          'drillPipeWeightLbFt', 'standLengthFt', 'sections', 'notes', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'rigId', 'name', 'drillPipeWeightLbFt',
+          'standLengthFt', 'sections', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == presetId &&
+        (!('workspaceId' in data) ||
+          data.workspaceId == null ||
+          (data.workspaceId is string && data.workspaceId == workspaceId)) &&
+        isNonEmptyString(data.rigId, 1, 128) &&
+        isNonEmptyString(data.name, 1, 120) &&
+        isValidNumberRange(data.drillPipeWeightLbFt, 0, 500) &&
+        isValidNumberRange(data.standLengthFt, 1, 300) &&
+        isValidBhaSections(data.sections) &&
+        isOptionalString(data, 'notes', 0, 2000) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // 4d. Operations Log
+    function isValidOperation(data, workspaceId, opId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'wellName', 'timestamp',
+          'tour', 'operationType', 'isOneWay', 'inputMode',
+          'depthFromFt', 'depthToFt', 'standLengthFt', 'mudWeightPpg',
+          'buoyancyFactor', 'drillPipeWeightLbFt', 'buoyedPipeWeightLbFt',
+          'travelingBlockWeightLbs', 'excessBhaWeightLbs', 'drillingFactor',
+          'bhaSections', 'cycleCount', 'strokeLengthFt', 'hookLoadLbs',
+          'tonMiles', 'cumulativeReelTonMiles',
+          'tonMilesSinceLastSlipAfter', 'tonMilesSinceLastCutAfter',
+          'notes', 'createdByUid', 'createdByName'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'wellName', 'timestamp',
+          'tour', 'operationType', 'inputMode',
+          'depthFromFt', 'depthToFt', 'standLengthFt', 'mudWeightPpg',
+          'buoyancyFactor', 'drillPipeWeightLbFt', 'buoyedPipeWeightLbFt',
+          'travelingBlockWeightLbs', 'excessBhaWeightLbs',
+          'tonMiles', 'cumulativeReelTonMiles',
+          'tonMilesSinceLastSlipAfter', 'tonMilesSinceLastCutAfter',
+          'createdByUid', 'createdByName'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == opId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.rigId, 1, 128) &&
+        isNonEmptyString(data.reelId, 1, 128) &&
+        isBoundedString(data.wellName, 160) &&
+        isValidDateString(data.timestamp) &&
+        isValidTour(data.tour) &&
+        data.operationType in [
+          'round_trip', 'drilling', 'coring', 'casing',
+          'short_trip', 'jarring_fishing', 'custom'
+        ] &&
+        isOptionalBool(data, 'isOneWay') &&
+        data.inputMode in ['bha', 'quick', 'cycles', 'manual'] &&
+        isValidNumberRange(data.depthFromFt, 0, 100000) &&
+        isValidNumberRange(data.depthToFt, 0, 100000) &&
+        isValidNumberRange(data.standLengthFt, 0, 300) &&
+        isValidNumberRange(data.mudWeightPpg, 0, 40) &&
+        isValidNumberRange(data.buoyancyFactor, 0.01, 1.5) &&
+        isValidNumberRange(data.drillPipeWeightLbFt, 0, 500) &&
+        isValidNumberRange(data.buoyedPipeWeightLbFt, 0, 500) &&
+        isValidNumberRange(data.travelingBlockWeightLbs, 0, 2000000) &&
+        isValidNumberRange(data.excessBhaWeightLbs, -1000000, 5000000) &&
+        (!('drillingFactor' in data) ||
+          data.drillingFactor == null ||
+          data.drillingFactor in [2, 3]) &&
+        (!('bhaSections' in data) ||
+          data.bhaSections == null ||
+          isValidBhaSections(data.bhaSections)) &&
+        isOptionalNumberRange(data, 'cycleCount', 0, 1000000) &&
+        isOptionalNumberRange(data, 'strokeLengthFt', 0, 1000) &&
+        isOptionalNumberRange(data, 'hookLoadLbs', 0, 5000000) &&
+        isValidNumberRange(data.tonMiles, 0, 10000000) &&
+        isValidNumberRange(data.cumulativeReelTonMiles, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSinceLastSlipAfter, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSinceLastCutAfter, 0, 100000000) &&
+        isOptionalString(data, 'notes', 0, 2000) &&
+        isNonEmptyString(data.createdByUid, 1, 128) &&
+        isBoundedString(data.createdByName, 120);
+    }
+
+    // 4e. Slip-and-Cut Maintenance Events (Audit Trail)
+    function isValidSlipCutEvent(data, workspaceId, eventId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'timestamp', 'tour',
+          'action', 'slippedLengthFt', 'cutLengthFt', 'tonMilesAtEvent',
+          'tonMilesSincePrevSlip', 'tonMilesSincePrevCut',
+          'remainingLengthAfterFt', 'averageTonMilesPerFtCut',
+          'notes', 'createdByUid', 'createdByName'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'timestamp', 'tour',
+          'action', 'slippedLengthFt', 'cutLengthFt', 'tonMilesAtEvent',
+          'tonMilesSincePrevSlip', 'tonMilesSincePrevCut',
+          'remainingLengthAfterFt', 'createdByUid', 'createdByName'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == eventId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.rigId, 1, 128) &&
+        isNonEmptyString(data.reelId, 1, 128) &&
+        isValidDateString(data.timestamp) &&
+        isValidTour(data.tour) &&
+        data.action in ['slip', 'slip_and_cut'] &&
+        isValidNumberRange(data.slippedLengthFt, 0, 10000) &&
+        isValidNumberRange(data.cutLengthFt, 0, 10000) &&
+        (data.action != 'slip' || data.cutLengthFt == 0) &&
+        isValidNumberRange(data.tonMilesAtEvent, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSincePrevSlip, 0, 100000000) &&
+        isValidNumberRange(data.tonMilesSincePrevCut, 0, 100000000) &&
+        isValidNumberRange(data.remainingLengthAfterFt, 0, 100000) &&
+        isOptionalNumberRange(data, 'averageTonMilesPerFtCut', 0, 10000000) &&
+        isOptionalString(data, 'notes', 0, 2000) &&
+        isNonEmptyString(data.createdByUid, 1, 128) &&
+        isBoundedString(data.createdByName, 120);
+    }
+
+    // ===============================================================
+    // Collection Match Rules
+    // ===============================================================
+
+    // 1. Personal User Preferences & Active Workspace Pointer (PII-isolated)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserDoc(request.resource.data);
+      allow update: if isOwner(uid) && isValidUserDoc(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    // 2. Shared Rig Team Workspaces
+    match /workspaces/{workspaceId} {
+      allow read: if isAuthenticated() &&
+        request.auth.uid in resource.data.memberUids;
+
+      allow create: if isAuthenticated() &&
+        isValidWorkspace(request.resource.data, workspaceId) &&
+        uidUnchanged('ownerUid') &&
+        request.resource.data.memberUids == [request.auth.uid] &&
+        request.resource.data.members.keys().hasOnly([request.auth.uid]) &&
+        request.resource.data.members[request.auth.uid].uid == request.auth.uid &&
+        request.resource.data.members[request.auth.uid].role == 'admin' &&
+        (!hasAuthEmail() ||
+          request.resource.data.members[request.auth.uid].email == '' ||
+          request.resource.data.members[request.auth.uid].email.lower() == request.auth.token.email.lower()) &&
+        (!('lastUsedInviteCode' in request.resource.data) || request.resource.data.lastUsedInviteCode == null) &&
+        (!('lastModifiedMemberUid' in request.resource.data) || request.resource.data.lastModifiedMemberUid == null);
+
+      allow update: if isAuthenticated() &&
+        isValidWorkspace(request.resource.data, workspaceId) &&
+        uidNotModified('ownerUid') &&
+        (
+          isWorkspaceAdminUpdate() ||
+          isWorkspaceSelfJoin(workspaceId) ||
+          isWorkspaceSelfLeave()
+        );
+
+      allow delete: if isDocOwner('ownerUid');
+
+      // 4a. Rigs Subcollection
+      match /rigs/{rigId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+          isValidRig(request.resource.data, workspaceId, rigId);
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+          isValidRig(request.resource.data, workspaceId, rigId) &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdAt']);
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+
+      // 4b. Reels Subcollection
+      match /reels/{reelId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+          isValidReel(request.resource.data, workspaceId, reelId);
+        allow update: if isValidReel(request.resource.data, workspaceId, reelId) &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'rigId', 'createdAt']) &&
+          (
+            isWorkspaceAdmin(workspaceId) ||
+            (
+              isWorkspaceEditorOrAdmin(workspaceId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'remainingLengthFt',
+                'totalCutFt',
+                'accumulatedSlipFtUnCut',
+                'totalTonMiles',
+                'tonMilesSinceLastSlip',
+                'tonMilesSinceLastCut',
+                'slipsSinceLastCut',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+
+      // 4c. BHA Presets Subcollection
+      match /bhaPresets/{presetId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidBhaPreset(request.resource.data, workspaceId, presetId);
+        allow update: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidBhaPreset(request.resource.data, workspaceId, presetId) &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId']);
+        allow delete: if isWorkspaceEditorOrAdmin(workspaceId);
+      }
+
+      // 4d. Operations Log Subcollection
+      match /operations/{opId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidOperation(request.resource.data, workspaceId, opId) &&
+          uidUnchanged('createdByUid');
+        allow update: if isValidOperation(request.resource.data, workspaceId, opId) &&
+          uidNotModified('createdByUid') &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdByUid']) &&
+          (
+            isWorkspaceAdmin(workspaceId) ||
+            (isWorkspaceEditorOrAdmin(workspaceId) && isDocOwner('createdByUid'))
+          );
+        allow delete: if isWorkspaceAdmin(workspaceId) ||
+          (isWorkspaceEditorOrAdmin(workspaceId) && isDocOwner('createdByUid'));
+      }
+
+      // 4e. Slip-and-Cut Maintenance Events Subcollection (Admin-Protected Audit Trail)
+      match /slipCuts/{eventId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidSlipCutEvent(request.resource.data, workspaceId, eventId) &&
+          uidUnchanged('createdByUid');
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+          isValidSlipCutEvent(request.resource.data, workspaceId, eventId) &&
+          uidNotModified('createdByUid') &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdByUid']);
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+    }
+
+    // 3. Top-Level Workspace Invites (Keyed by High-Entropy Code)
+    match /workspaceInvites/{code} {
+      // Any signed-in user who knows the exact code can resolve an open invite;
+      // email-restricted invites only resolve for the matching email or workspace admins.
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        !('invitedEmail' in resource.data) ||
+        resource.data.invitedEmail == null ||
+        resource.data.invitedEmail == '' ||
+        (hasAuthEmail() && resource.data.invitedEmail.lower() == request.auth.token.email.lower()) ||
+        isWorkspaceAdmin(resource.data.workspaceId)
+      );
+
+      // Listing requires filtering by workspaceId (where('workspaceId', '==', wsId)) as an admin.
+      allow list: if isWorkspaceAdmin(resource.data.workspaceId);
+
+      allow create: if isValidWorkspaceInvite(request.resource.data, code) &&
+        uidUnchanged('createdByUid') &&
+        isWorkspaceAdmin(request.resource.data.workspaceId);
+
+      allow update: if isWorkspaceAdmin(resource.data.workspaceId) &&
+        isValidWorkspaceInvite(request.resource.data, code) &&
+        uidNotModified('createdByUid') &&
+        areImmutableFieldsUnchanged(['code', 'workspaceId', 'createdByUid', 'createdAt']);
+
+      allow delete: if isWorkspaceAdmin(resource.data.workspaceId);
+    }
+
+    // ===============================================================
+    // Default Deny Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

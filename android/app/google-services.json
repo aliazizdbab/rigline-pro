@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "363530597169",
+    "project_id": "rigline-pro-app",
+    "storage_bucket": "rigline-pro-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:363530597169:android:7a07bbc6753337222b3610",
+        "android_client_info": {
+          "package_name": "com.riglinepro.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "363530597169-94tckmm4c2lb8doa763aeni0bba8guj5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.riglinepro.app",
+            "certificate_hash": "7befca7d85dcd57add8a602152730b89ba07efc3"
+          }
+        },
+        {
+          "client_id": "363530597169-50fa8512411tsl00klcmrqch4fmlmpr5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyARpoyFd-8DJfEgGm3BntPkmWuyAMbbhQ8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "363530597169-50fa8512411tsl00klcmrqch4fmlmpr5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
