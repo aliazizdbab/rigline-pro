@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(RiglineUpdaterPlugin.class);
+        registerPlugin(RiglineGoogleAuthPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

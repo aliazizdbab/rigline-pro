@@ -13,6 +13,14 @@ files:
   - "assets/icon.png"
   - "package.json"
 
+extraResources:
+  - from: "dist-agent"
+    to: "dist-agent"
+  - from: "skills/rigline-ddr-analyst"
+    to: "skills/rigline-ddr-analyst"
+  - from: "scripts/bin"
+    to: "bin"
+
 publish:
   - provider: github
     owner: aliazizdbab
@@ -34,3 +42,4 @@ nsis:
   installerIcon: assets/icon.ico
   uninstallerIcon: assets/icon.ico
   installerHeaderIcon: assets/icon.ico
+  include: build/installer.nsh

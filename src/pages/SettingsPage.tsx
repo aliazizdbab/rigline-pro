@@ -30,6 +30,7 @@ import {
   type RigLineBackupFile,
 } from '../services';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { AgentControlTab } from '../components/AgentControlTab';
 import { useApp } from '../context/AppContext';
 
 export const SettingsPage: React.FC = () => {
@@ -484,6 +485,9 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* ─── AI AGENT CONTROL (MCP & CLI) ─── */}
+        <AgentControlTab />
 
         {/* ─── ABOUT RIGLINE PRO ─── */}
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-6 dark:border-slate-800 dark:bg-[#111827]">

@@ -8,8 +8,10 @@ import { CalculatorPage } from './pages/CalculatorPage';
 import { LogbookPage } from './pages/LogbookPage';
 import { RigsReelsPage } from './pages/RigsReelsPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { AlertsPage } from './pages/AlertsPage';
 import { TeamWorkspacePage } from './pages/TeamWorkspacePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StagingReviewModal } from './components/StagingReviewModal';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -82,9 +84,11 @@ const PageRouter: React.FC = () => {
       {activePage === 'logbook' && <LogbookPage />}
       {activePage === 'rigsReels' && <RigsReelsPage />}
       {activePage === 'reports' && <ReportsPage />}
+      {activePage === 'alerts' && <AlertsPage />}
       {activePage === 'team' && <TeamWorkspacePage />}
       {activePage === 'settings' && <SettingsPage />}
       <SlipCutModal />
+      <StagingReviewModal />
       <UpdateModal />
     </AppShell>
   );

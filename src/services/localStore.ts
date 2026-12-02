@@ -12,6 +12,9 @@ import {
   recomputeReelStatsFromLogs,
 } from '../engine';
 import type {
+  AgentAuditEntry,
+  AlertEvent,
+  AlertRule,
   AppPreferences,
   BhaPreset,
   BhaSection,
@@ -19,18 +22,20 @@ import type {
   Reel,
   Rig,
   SlipCutEvent,
+  StagedBatch,
+  WebhookConfig,
   Workspace,
 } from '../types/domain';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 export const LOCAL_DB_NAME = 'rigline-pro-db';
-export const LOCAL_DB_VERSION = 1;
+export const LOCAL_DB_VERSION = 2;
 export const LOCAL_GUEST_WORKSPACE_ID = 'local-guest-workspace';
 export const LOCAL_GUEST_UID = 'local-guest';
 export const LOCAL_GUEST_NAME = 'Rig Crew (Local)';
 export const BACKUP_FORMAT = 'rigline-pro-backup';
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
   language: 'en',
@@ -40,6 +45,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   companyName: '',
   companyLogoDataUrl: undefined,
   reportLanguage: 'en',
+  agentSafetyMode: 'smart_safe',
+  localBridgeEnabled: true,
 };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -51,6 +58,11 @@ export interface WorkspaceDatasetBundle {
   bhaPresets: BhaPreset[];
   operations: OperationEntry[];
   slipCuts: SlipCutEvent[];
+  stagedBatches?: StagedBatch[];
+  agentAudit?: AgentAuditEntry[];
+  alertRules?: AlertRule[];
+  alerts?: AlertEvent[];
+  webhookConfig?: WebhookConfig;
   preferences?: AppPreferences;
 }
 
@@ -96,6 +108,30 @@ interface RigLineDBSchema extends DBSchema {
     key: string;
     value: SlipCutEvent;
     indexes: { 'by-workspace': string; 'by-rig': string; 'by-reel': string };
+  };
+  stagedBatches: {
+    key: string;
+    value: StagedBatch;
+    indexes: { 'by-workspace': string };
+  };
+  agentAudit: {
+    key: string;
+    value: AgentAuditEntry;
+    indexes: { 'by-workspace': string };
+  };
+  alertRules: {
+    key: string;
+    value: AlertRule;
+    indexes: { 'by-workspace': string };
+  };
+  alerts: {
+    key: string;
+    value: AlertEvent;
+    indexes: { 'by-workspace': string };
+  };
+  webhooks: {
+    key: string;
+    value: { workspaceId: string; config: WebhookConfig };
   };
   preferences: {
     key: string;
@@ -144,6 +180,25 @@ function getDb(): Promise<IDBPDatabase<RigLineDBSchema>> {
           store.createIndex('by-rig', 'rigId');
           store.createIndex('by-reel', 'reelId');
         }
+        if (!db.objectStoreNames.contains('stagedBatches')) {
+          const store = db.createObjectStore('stagedBatches', { keyPath: 'id' });
+          store.createIndex('by-workspace', 'workspaceId');
+        }
+        if (!db.objectStoreNames.contains('agentAudit')) {
+          const store = db.createObjectStore('agentAudit', { keyPath: 'id' });
+          store.createIndex('by-workspace', 'workspaceId');
+        }
+        if (!db.objectStoreNames.contains('alertRules')) {
+          const store = db.createObjectStore('alertRules', { keyPath: 'id' });
+          store.createIndex('by-workspace', 'workspaceId');
+        }
+        if (!db.objectStoreNames.contains('alerts')) {
+          const store = db.createObjectStore('alerts', { keyPath: 'id' });
+          store.createIndex('by-workspace', 'workspaceId');
+        }
+        if (!db.objectStoreNames.contains('webhooks')) {
+          db.createObjectStore('webhooks', { keyPath: 'workspaceId' });
+        }
         if (!db.objectStoreNames.contains('preferences')) {
           db.createObjectStore('preferences', { keyPath: 'key' });
         }
@@ -161,6 +216,11 @@ const memoryStore = {
   bhaPresets: new Map<string, BhaPreset>(),
   operations: new Map<string, OperationEntry>(),
   slipCuts: new Map<string, SlipCutEvent>(),
+  stagedBatches: new Map<string, StagedBatch>(),
+  agentAudit: new Map<string, AgentAuditEntry>(),
+  alertRules: new Map<string, AlertRule>(),
+  alerts: new Map<string, AlertEvent>(),
+  webhooks: new Map<string, WebhookConfig>(),
   preferences: { ...DEFAULT_PREFERENCES } as AppPreferences,
 };
 
@@ -827,18 +887,173 @@ export const localStore = {
     await db.delete('slipCuts', eventId);
   },
 
+  // Staged Batches
+  async getStagedBatches(workspaceId?: string): Promise<StagedBatch[]> {
+    if (!hasIndexedDb()) {
+      const all = Array.from(memoryStore.stagedBatches.values()).map(clone);
+      return workspaceId ? all.filter((b) => b.workspaceId === workspaceId) : all;
+    }
+    const db = await getDb();
+    return workspaceId
+      ? db.getAllFromIndex('stagedBatches', 'by-workspace', workspaceId)
+      : db.getAll('stagedBatches');
+  },
+
+  async getStagedBatch(batchId: string): Promise<StagedBatch | undefined> {
+    if (!hasIndexedDb()) {
+      const item = memoryStore.stagedBatches.get(batchId);
+      return item ? clone(item) : undefined;
+    }
+    const db = await getDb();
+    return db.get('stagedBatches', batchId);
+  },
+
+  async putStagedBatch(batch: StagedBatch): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.stagedBatches.set(batch.id, clone(batch));
+      return;
+    }
+    const db = await getDb();
+    await db.put('stagedBatches', batch);
+  },
+
+  async deleteStagedBatch(batchId: string): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.stagedBatches.delete(batchId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('stagedBatches', batchId);
+  },
+
+  // Agent Audit Log
+  async getAgentAudit(workspaceId?: string): Promise<AgentAuditEntry[]> {
+    if (!hasIndexedDb()) {
+      const all = Array.from(memoryStore.agentAudit.values()).map(clone);
+      return workspaceId ? all.filter((a) => a.workspaceId === workspaceId) : all;
+    }
+    const db = await getDb();
+    return workspaceId
+      ? db.getAllFromIndex('agentAudit', 'by-workspace', workspaceId)
+      : db.getAll('agentAudit');
+  },
+
+  async putAgentAudit(entry: AgentAuditEntry): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.agentAudit.set(entry.id, clone(entry));
+      return;
+    }
+    const db = await getDb();
+    await db.put('agentAudit', entry);
+  },
+
+  // Alert Rules
+  async getAlertRules(workspaceId?: string): Promise<AlertRule[]> {
+    if (!hasIndexedDb()) {
+      const all = Array.from(memoryStore.alertRules.values()).map(clone);
+      return workspaceId ? all.filter((r) => r.workspaceId === workspaceId) : all;
+    }
+    const db = await getDb();
+    return workspaceId
+      ? db.getAllFromIndex('alertRules', 'by-workspace', workspaceId)
+      : db.getAll('alertRules');
+  },
+
+  async putAlertRule(rule: AlertRule): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.alertRules.set(rule.id, clone(rule));
+      return;
+    }
+    const db = await getDb();
+    await db.put('alertRules', rule);
+  },
+
+  async deleteAlertRule(ruleId: string): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.alertRules.delete(ruleId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('alertRules', ruleId);
+  },
+
+  // Alert Events
+  async getAlerts(workspaceId?: string): Promise<AlertEvent[]> {
+    if (!hasIndexedDb()) {
+      const all = Array.from(memoryStore.alerts.values()).map(clone);
+      return workspaceId ? all.filter((a) => a.workspaceId === workspaceId) : all;
+    }
+    const db = await getDb();
+    return workspaceId
+      ? db.getAllFromIndex('alerts', 'by-workspace', workspaceId)
+      : db.getAll('alerts');
+  },
+
+  async putAlert(alert: AlertEvent): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.alerts.set(alert.id, clone(alert));
+      return;
+    }
+    const db = await getDb();
+    await db.put('alerts', alert);
+  },
+
+  async deleteAlert(alertId: string): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.alerts.delete(alertId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('alerts', alertId);
+  },
+
+  // Webhooks Config
+  async getWebhookConfig(workspaceId: string): Promise<WebhookConfig | null> {
+    if (!hasIndexedDb()) {
+      const cfg = memoryStore.webhooks.get(workspaceId);
+      return cfg ? clone(cfg) : null;
+    }
+    const db = await getDb();
+    const row = await db.get('webhooks', workspaceId);
+    return row?.config ?? null;
+  },
+
+  async saveWebhookConfig(workspaceId: string, config: WebhookConfig): Promise<void> {
+    if (!hasIndexedDb()) {
+      memoryStore.webhooks.set(workspaceId, clone(config));
+      return;
+    }
+    const db = await getDb();
+    await db.put('webhooks', { workspaceId, config });
+  },
+
   // Full Bundle Helpers
   async getFullBundle(): Promise<WorkspaceDatasetBundle> {
-    const [workspaces, rigs, reels, bhaPresets, operations, slipCuts, preferences] =
-      await Promise.all([
-        this.getWorkspaces(),
-        this.getRigs(),
-        this.getReels(),
-        this.getBhaPresets(),
-        this.getOperations(),
-        this.getSlipCuts(),
-        this.getPreferences(),
-      ]);
+    const [
+      workspaces,
+      rigs,
+      reels,
+      bhaPresets,
+      operations,
+      slipCuts,
+      stagedBatches,
+      agentAudit,
+      alertRules,
+      alerts,
+      preferences,
+    ] = await Promise.all([
+      this.getWorkspaces(),
+      this.getRigs(),
+      this.getReels(),
+      this.getBhaPresets(),
+      this.getOperations(),
+      this.getSlipCuts(),
+      this.getStagedBatches(),
+      this.getAgentAudit(),
+      this.getAlertRules(),
+      this.getAlerts(),
+      this.getPreferences(),
+    ]);
 
     return {
       workspaces,
@@ -847,6 +1062,10 @@ export const localStore = {
       bhaPresets,
       operations,
       slipCuts,
+      stagedBatches,
+      agentAudit,
+      alertRules,
+      alerts,
       preferences,
     };
   },
@@ -859,6 +1078,11 @@ export const localStore = {
       memoryStore.bhaPresets.clear();
       memoryStore.operations.clear();
       memoryStore.slipCuts.clear();
+      memoryStore.stagedBatches.clear();
+      memoryStore.agentAudit.clear();
+      memoryStore.alertRules.clear();
+      memoryStore.alerts.clear();
+      memoryStore.webhooks.clear();
       if (!keepPreferences) {
         memoryStore.preferences = { ...DEFAULT_PREFERENCES };
       }
@@ -866,7 +1090,19 @@ export const localStore = {
     }
     const db = await getDb();
     const stores = keepPreferences
-      ? (['workspaces', 'rigs', 'reels', 'bhaPresets', 'operations', 'slipCuts'] as const)
+      ? ([
+          'workspaces',
+          'rigs',
+          'reels',
+          'bhaPresets',
+          'operations',
+          'slipCuts',
+          'stagedBatches',
+          'agentAudit',
+          'alertRules',
+          'alerts',
+          'webhooks',
+        ] as const)
       : ([
           'workspaces',
           'rigs',
@@ -874,6 +1110,11 @@ export const localStore = {
           'bhaPresets',
           'operations',
           'slipCuts',
+          'stagedBatches',
+          'agentAudit',
+          'alertRules',
+          'alerts',
+          'webhooks',
           'preferences',
         ] as const);
 
@@ -897,6 +1138,10 @@ export const localStore = {
       for (const bp of bundle.bhaPresets) memoryStore.bhaPresets.set(bp.id, clone(bp));
       for (const op of bundle.operations) memoryStore.operations.set(op.id, clone(op));
       for (const sc of bundle.slipCuts) memoryStore.slipCuts.set(sc.id, clone(sc));
+      for (const sb of bundle.stagedBatches ?? []) memoryStore.stagedBatches.set(sb.id, clone(sb));
+      for (const au of bundle.agentAudit ?? []) memoryStore.agentAudit.set(au.id, clone(au));
+      for (const ar of bundle.alertRules ?? []) memoryStore.alertRules.set(ar.id, clone(ar));
+      for (const al of bundle.alerts ?? []) memoryStore.alerts.set(al.id, clone(al));
       if (bundle.preferences) {
         memoryStore.preferences = { ...DEFAULT_PREFERENCES, ...clone(bundle.preferences) };
       }
@@ -905,7 +1150,19 @@ export const localStore = {
 
     const db = await getDb();
     const tx = db.transaction(
-      ['workspaces', 'rigs', 'reels', 'bhaPresets', 'operations', 'slipCuts', 'preferences'],
+      [
+        'workspaces',
+        'rigs',
+        'reels',
+        'bhaPresets',
+        'operations',
+        'slipCuts',
+        'stagedBatches',
+        'agentAudit',
+        'alertRules',
+        'alerts',
+        'preferences',
+      ],
       'readwrite',
     );
     for (const w of workspaces) await tx.objectStore('workspaces').put(w);
@@ -914,6 +1171,10 @@ export const localStore = {
     for (const bp of bundle.bhaPresets) await tx.objectStore('bhaPresets').put(bp);
     for (const op of bundle.operations) await tx.objectStore('operations').put(op);
     for (const sc of bundle.slipCuts) await tx.objectStore('slipCuts').put(sc);
+    for (const sb of bundle.stagedBatches ?? []) await tx.objectStore('stagedBatches').put(sb);
+    for (const au of bundle.agentAudit ?? []) await tx.objectStore('agentAudit').put(au);
+    for (const ar of bundle.alertRules ?? []) await tx.objectStore('alertRules').put(ar);
+    for (const al of bundle.alerts ?? []) await tx.objectStore('alerts').put(al);
     if (bundle.preferences) {
       await tx.objectStore('preferences').put({
         key: 'app',

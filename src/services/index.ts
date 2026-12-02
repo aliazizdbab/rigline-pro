@@ -6,4 +6,6 @@ export * from './firebase';
 export * from './localStore';
 export * from './workspaceSync';
 export * from './updater';
+export * from './reportTemplate';
 export * from './reportExport';
+export * from './alerts';

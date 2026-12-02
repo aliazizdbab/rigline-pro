@@ -10,3 +10,12 @@
 -keep class com.riglinepro.app.RiglineUpdaterPlugin {
     *;
 }
+-keep class com.riglinepro.app.RiglineGoogleAuthPlugin {
+    *;
+}
+-keep class com.google.android.libraries.identity.googleid.** {
+    *;
+}
+-keep class androidx.credentials.** {
+    *;
+}

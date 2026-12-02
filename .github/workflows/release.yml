@@ -40,6 +40,9 @@ jobs:
       - name: Build web bundle
         run: npm run build
 
+      - name: Build bundled MCP & CLI agent runtime
+        run: npm run build:agent
+
       - name: Package Windows NSIS installer
         run: npx electron-builder --win --publish never
 
@@ -215,11 +218,67 @@ jobs:
             release-android/RigLine-Pro-*.apk
             release-android/android-latest.json
 
+  build-agent-standalone:
+    name: Package Cross-Platform MCP & CLI Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build standalone agent bundle
+        run: npm run build:agent
+
+      - name: Package rigline-agent tarball
+        shell: bash
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            RAW_TAG="${{ github.event.inputs.tag }}"
+            VERSION="${RAW_TAG#v}"
+          else
+            VERSION="${PKG_VERSION}"
+          fi
+          mkdir -p staging-agent/rigline-agent/dist-agent
+          mkdir -p staging-agent/rigline-agent/skills/rigline-ddr-analyst
+          cp dist-agent/*.mjs staging-agent/rigline-agent/dist-agent/
+          cp -r skills/rigline-ddr-analyst/* staging-agent/rigline-agent/skills/rigline-ddr-analyst/
+          printf '#!/usr/bin/env sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec node "$DIR/dist-agent/cli.mjs" "$@"\n' > staging-agent/rigline-agent/rigline
+          printf '#!/usr/bin/env sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec node "$DIR/dist-agent/mcp.mjs" "$@"\n' > staging-agent/rigline-agent/rigline-mcp
+          chmod +x staging-agent/rigline-agent/rigline staging-agent/rigline-agent/rigline-mcp
+          mkdir -p release-agent
+          OUT="rigline-agent-${VERSION}.tgz"
+          tar -C staging-agent -czf "release-agent/${OUT}" rigline-agent
+          sha256sum "release-agent/${OUT}" > "release-agent/${OUT}.sha256"
+
+      - name: Upload standalone agent tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-release
+          if-no-files-found: error
+          path: |
+            release-agent/rigline-agent-*.tgz
+            release-agent/rigline-agent-*.tgz.sha256
+
   publish-release:
     name: Publish GitHub Release
     needs:
       - build-windows
       - build-android
+      - build-agent-standalone
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -252,6 +311,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: android-release
+          path: release-assets
+
+      - name: Download Agent artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-release
           path: release-assets
 
       - name: List release assets

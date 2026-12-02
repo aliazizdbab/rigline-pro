@@ -17,7 +17,7 @@ import type { UpdateInfo } from '../types/domain';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '2.0.0';
 export const GITHUB_OWNER = 'aliazizdbab';
 export const GITHUB_REPO = 'rigline-pro';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -26,6 +26,24 @@ export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB
 // ─── Platform & Bridge Types ──────────────────────────────────────────────────
 
 export type RuntimePlatform = 'electron' | 'android' | 'web';
+
+export interface AgentBridgeInfo {
+  enabled: boolean;
+  port: number;
+  token: string;
+  mcpCmdPath: string;
+  cliCmdPath: string;
+  mcpMjsPath: string;
+  skillPath: string;
+  isPackaged: boolean;
+  configs: {
+    antigravity: string;
+    claudeDesktop: string;
+    cursor: string;
+    vscode: string;
+    geminiCli: string;
+  };
+}
 
 export interface RiglineDesktopBridge {
   isElectron: true;
@@ -47,6 +65,27 @@ export interface RiglineDesktopBridge {
     base64Data: string;
   }) => Promise<{ saved: boolean; filePath?: string; canceled?: boolean }>;
   openExternal: (url: string) => Promise<void>;
+  startGoogleOAuth?: () => Promise<{ ok: boolean; idToken?: string; accessToken?: string; error?: string }>;
+  renderPdf?: (options: {
+    html: string;
+    orientation?: 'portrait' | 'landscape';
+  }) => Promise<{ ok: boolean; base64Data?: string; error?: string }>;
+  showNotification?: (options: { title: string; body: string; page?: string }) => Promise<void>;
+  getAgentBridgeInfo?: () => Promise<AgentBridgeInfo>;
+  setAgentBridgeConfig?: (options: {
+    enabled?: boolean;
+    regenerateToken?: boolean;
+  }) => Promise<AgentBridgeInfo>;
+  installMcpConfig?: (
+    target: 'claude' | 'cursor' | 'antigravity' | 'vscode' | 'gemini',
+  ) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
+  onAgentCommand?: (
+    cb: (cmd: { requestId?: string; action: string; payload?: Record<string, unknown> }) => void,
+  ) => () => void;
+  respondAgentCommand?: (requestId: string, result: unknown) => void;
+  syncLocalMirror?: (snapshot: Record<string, unknown>) => Promise<void>;
+  getPendingMirrorMutations?: () => Promise<Array<{ id: string; op: string; data: unknown }>>;
+  ackMirrorMutations?: (ids: string[]) => Promise<void>;
 }
 
 export interface AndroidDownloadProgressEvent {

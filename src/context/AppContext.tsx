@@ -21,8 +21,11 @@ import {
   canEditWorkspaceData,
   canManageWorkspaceTeam,
   checkForUpdates,
+  dispatchWebhookNotification,
   downloadUpdate,
+  evaluateAlertRules,
   getCurrentAppVersion,
+  getDesktopBridge,
   getRuntimePlatform,
   getUserRoleInWorkspace,
   installDownloadedWindowsUpdate,
@@ -34,7 +37,10 @@ import {
   openAndroidUnknownSourcesSettings,
   resolveGoogleRedirectResult,
   retryInstallDownloadedApk,
+  saveAlertEvent,
+  saveAlertRule,
   saveCloudUserPreferences,
+  sendOsNotification,
   subscribeDesktopUpdaterEvents,
   subscribeWorkspaceData,
   subscribeWorkspaces,
@@ -48,6 +54,9 @@ import {
   type WorkspaceMode,
 } from '../services';
 import type {
+  AgentAuditEntry,
+  AlertEvent,
+  AlertRule,
   AppPreferences,
   BhaPreset,
   OperationEntry,
@@ -55,6 +64,8 @@ import type {
   Rig,
   SlipCutAction,
   SlipCutEvent,
+  StagedBatch,
+  WebhookConfig,
   Workspace,
   WorkspaceRole,
 } from '../types/domain';
@@ -66,6 +77,7 @@ export type PageId =
   | 'logbook'
   | 'rigsReels'
   | 'reports'
+  | 'alerts'
   | 'team'
   | 'settings';
 
@@ -99,6 +111,10 @@ interface AppContextValue {
   updateModalOpen: boolean;
   openUpdateModal: () => void;
   closeUpdateModal: () => void;
+  stagingModalOpen: boolean;
+  stagingBatchId: string | null;
+  openStagingModal: (batchId?: string) => void;
+  closeStagingModal: () => void;
 
   // Preferences & i18n
   preferences: AppPreferences;
@@ -130,6 +146,13 @@ interface AppContextValue {
   bhaPresets: BhaPreset[];
   operations: OperationEntry[];
   slipCuts: SlipCutEvent[];
+  stagedBatches: StagedBatch[];
+  agentAudit: AgentAuditEntry[];
+  alertRules: AlertRule[];
+  alerts: AlertEvent[];
+  webhookConfig: WebhookConfig | null;
+  pendingStagedCount: number;
+  activeAlertsCount: number;
 
   // Active Rig & Active Reel
   activeRigId: string | null;
@@ -204,6 +227,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [slipCutModalDefaultAction, setSlipCutModalDefaultAction] =
     useState<SlipCutAction>('slip');
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [stagingModalOpen, setStagingModalOpen] = useState(false);
+  const [stagingBatchId, setStagingBatchId] = useState<string | null>(null);
 
   // ── Toasts ──
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -238,6 +263,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [bhaPresets, setBhaPresets] = useState<BhaPreset[]>([]);
   const [operations, setOperations] = useState<OperationEntry[]>([]);
   const [slipCuts, setSlipCuts] = useState<SlipCutEvent[]>([]);
+  const [stagedBatches, setStagedBatches] = useState<StagedBatch[]>([]);
+  const [agentAudit, setAgentAudit] = useState<AgentAuditEntry[]>([]);
+  const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
+  const [alerts, setAlerts] = useState<AlertEvent[]>([]);
+  const [webhookConfig, setWebhookConfig] = useState<WebhookConfig | null>(null);
   const [sync, setSync] = useState<SyncMetadata>({
     status: 'guest_local',
     fromCache: true,
@@ -503,6 +533,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ── Subscribe to Active Workspace Data (Local Guest OR Cloud Firestore) ──
   useEffect(() => {
+    const targetWs = cloudWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null;
+    const inferredRole = getUserRoleInWorkspace(targetWs, authUser?.uid, mode);
     const unsub = subscribeWorkspaceData(
       {
         mode,
@@ -510,6 +542,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         user: authUser
           ? { uid: authUser.uid, email: authUser.email, displayName: authUser.displayName }
           : null,
+        role: inferredRole,
       },
       (snapshot) => {
         setWorkspace(snapshot.workspace);
@@ -518,6 +551,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setBhaPresets(snapshot.bhaPresets);
         setOperations(snapshot.operations);
         setSlipCuts(snapshot.slipCuts);
+        setStagedBatches(snapshot.stagedBatches);
+        setAgentAudit(snapshot.agentAudit);
+        setAlertRules(snapshot.alertRules);
+        setAlerts(snapshot.alerts);
+        setWebhookConfig(snapshot.webhookConfig);
         setSync(snapshot.sync);
         if (mode === 'local') {
           setLocalGuestSummary({
@@ -534,7 +572,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
     );
     return unsub;
-  }, [mode, activeWorkspaceId, authUser]);
+  }, [mode, activeWorkspaceId, authUser, cloudWorkspaces]);
 
   // ── Resolve Active Rig & Active Reel ──
   useEffect(() => {
@@ -664,6 +702,226 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const openUpdateModal = useCallback(() => setUpdateModalOpen(true), []);
   const closeUpdateModal = useCallback(() => setUpdateModalOpen(false), []);
+
+  const openStagingModal = useCallback((batchId?: string) => {
+    setStagingBatchId(batchId ?? null);
+    setStagingModalOpen(true);
+  }, []);
+
+  const closeStagingModal = useCallback(() => {
+    setStagingModalOpen(false);
+    setStagingBatchId(null);
+  }, []);
+
+  const pendingStagedCount = useMemo(
+    () => stagedBatches.filter((b) => b.status === 'pending_review').length,
+    [stagedBatches],
+  );
+
+  const activeAlertsCount = useMemo(
+    () => alerts.filter((a) => a.status === 'active').length,
+    [alerts],
+  );
+
+  // ── Electron Local Mirror Sync (debounced 800ms) ──
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop?.syncLocalMirror || bootstrapping) return;
+    const timer = setTimeout(() => {
+      void desktop.syncLocalMirror?.({
+        workspaces: workspace ? [workspace] : [],
+        rigs,
+        reels,
+        bhaPresets,
+        operations,
+        slipCuts,
+        stagedBatches,
+        agentAudit,
+        alertRules,
+        alerts,
+        webhookConfig,
+        preferences,
+      });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [
+    bootstrapping,
+    workspace,
+    rigs,
+    reels,
+    bhaPresets,
+    operations,
+    slipCuts,
+    stagedBatches,
+    agentAudit,
+    alertRules,
+    alerts,
+    webhookConfig,
+    preferences,
+  ]);
+
+  // ── Electron Live Agent Command Listener ──
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop?.onAgentCommand) return;
+
+    const applyMirrorMutation = async (payload: {
+      op?: string;
+      collectionName?: string;
+      docId?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      if (!payload?.collectionName || !payload?.docId) return;
+      const isDel = payload.op === 'delete';
+      const d = payload.data as unknown;
+      switch (payload.collectionName) {
+        case 'rigs':
+          if (isDel) await localStore.deleteRig(payload.docId);
+          else if (d) await localStore.putRig(d as Rig);
+          break;
+        case 'reels':
+          if (isDel) await localStore.deleteReel(payload.docId);
+          else if (d) await localStore.putReel(d as Reel);
+          break;
+        case 'bhaPresets':
+          if (isDel) await localStore.deleteBhaPreset(payload.docId);
+          else if (d) await localStore.putBhaPreset(d as BhaPreset);
+          break;
+        case 'operations':
+          if (isDel) await localStore.deleteOperation(payload.docId);
+          else if (d) await localStore.putOperation(d as OperationEntry);
+          break;
+        case 'slipCuts':
+          if (isDel) await localStore.deleteSlipCut(payload.docId);
+          else if (d) await localStore.putSlipCut(d as SlipCutEvent);
+          break;
+        case 'stagedBatches':
+          if (isDel) await localStore.deleteStagedBatch(payload.docId);
+          else if (d) await localStore.putStagedBatch(d as StagedBatch);
+          break;
+        case 'agentAudit':
+          if (d) await localStore.putAgentAudit(d as AgentAuditEntry);
+          break;
+        case 'alertRules':
+          if (isDel) await localStore.deleteAlertRule(payload.docId);
+          else if (d) await localStore.putAlertRule(d as AlertRule);
+          break;
+        case 'alerts':
+          if (isDel) await localStore.deleteAlert(payload.docId);
+          else if (d) await localStore.putAlert(d as AlertEvent);
+          break;
+        default:
+          break;
+      }
+      notifyLocalStoreChanged();
+    };
+
+    const unsub = desktop.onAgentCommand((cmd) => {
+      const p = cmd.payload ?? {};
+      switch (cmd.action) {
+        case 'navigate':
+          if (typeof p.page === 'string') setActivePage(p.page as PageId);
+          break;
+        case 'select_rig':
+          if (typeof p.rigId === 'string') selectActiveRig(p.rigId);
+          break;
+        case 'select_reel':
+          if (typeof p.reelId === 'string') selectActiveReel(p.reelId);
+          break;
+        case 'open_staging_review':
+          openStagingModal(typeof p.batchId === 'string' ? p.batchId : undefined);
+          break;
+        case 'show_toast':
+          if (typeof p.message === 'string') notify(p.message, 'info');
+          break;
+        case 'local_mutation':
+          void applyMirrorMutation(p as Parameters<typeof applyMirrorMutation>[0]);
+          break;
+        default:
+          break;
+      }
+      if (cmd.requestId && desktop.respondAgentCommand) {
+        desktop.respondAgentCommand(cmd.requestId, { ok: true });
+      }
+    });
+    return unsub;
+  }, [notify, openStagingModal, selectActiveReel, selectActiveRig]);
+
+  // ── Periodic Alert Rule Evaluation & OS / Webhook Dispatch (60s) ──
+  const alertStateRef = useRef({
+    canEdit,
+    canManageTeam,
+    syncCtx,
+    activeWorkspaceId,
+    alertRules,
+    rigs,
+    reels,
+    operations,
+    slipCuts,
+    alerts,
+    webhookConfig,
+  });
+  alertStateRef.current = {
+    canEdit,
+    canManageTeam,
+    syncCtx,
+    activeWorkspaceId,
+    alertRules,
+    rigs,
+    reels,
+    operations,
+    slipCuts,
+    alerts,
+    webhookConfig,
+  };
+
+  useEffect(() => {
+    const runEval = async () => {
+      const s = alertStateRef.current;
+      if (!s.canEdit || s.alertRules.length === 0) return;
+      const candidates = evaluateAlertRules({
+        workspaceId: s.activeWorkspaceId,
+        rules: s.alertRules,
+        rigs: s.rigs,
+        reels: s.reels,
+        operations: s.operations,
+        slipCuts: s.slipCuts,
+        existingAlerts: s.alerts,
+      });
+      for (const { rule, alert } of candidates) {
+        try {
+          const saved = await saveAlertEvent(s.syncCtx, alert);
+          await saveAlertRule(s.syncCtx, {
+            ...rule,
+            lastTriggeredAt: saved.triggeredAt,
+          });
+          if (rule.channels.osNotification) {
+            void sendOsNotification({
+              title: saved.title,
+              body: saved.message,
+              page: 'alerts',
+            });
+          }
+          if (rule.channels.webhook && s.canManageTeam && s.webhookConfig?.enabled) {
+            for (const target of s.webhookConfig.targets) {
+              if (target.enabled) {
+                void dispatchWebhookNotification(target, saved);
+              }
+            }
+          }
+        } catch {
+          // ignore transient alert persistence errors
+        }
+      }
+    };
+
+    const initialTimer = setTimeout(() => void runEval(), 5000);
+    const interval = setInterval(() => void runEval(), 60_000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [activeWorkspaceId, alertRules.length, operations.length, slipCuts.length]);
 
   // ── Local Data & Migration Helpers ──
   const dismissMigrationBanner = useCallback(() => {
@@ -867,6 +1125,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateModalOpen,
       openUpdateModal,
       closeUpdateModal,
+      stagingModalOpen,
+      stagingBatchId,
+      openStagingModal,
+      closeStagingModal,
       preferences,
       updatePreferences,
       toggleLanguage,
@@ -892,6 +1154,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       bhaPresets,
       operations,
       slipCuts,
+      stagedBatches,
+      agentAudit,
+      alertRules,
+      alerts,
+      webhookConfig,
+      pendingStagedCount,
+      activeAlertsCount,
       activeRigId: activeRig?.id ?? null,
       selectActiveRig,
       activeRig,
@@ -937,6 +1206,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateModalOpen,
       openUpdateModal,
       closeUpdateModal,
+      stagingModalOpen,
+      stagingBatchId,
+      openStagingModal,
+      closeStagingModal,
       preferences,
       updatePreferences,
       toggleLanguage,
@@ -962,6 +1235,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       bhaPresets,
       operations,
       slipCuts,
+      stagedBatches,
+      agentAudit,
+      alertRules,
+      alerts,
+      webhookConfig,
+      pendingStagedCount,
+      activeAlertsCount,
       activeRig,
       selectActiveRig,
       activeRigReels,

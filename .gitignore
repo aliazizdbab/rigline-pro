@@ -3,8 +3,12 @@ node_modules/
 
 # Build outputs
 dist/
+dist-agent/
 dist-ssr/
 release/
+release-agent/
+release-android/
+staging-agent/
 out/
 *.local
 

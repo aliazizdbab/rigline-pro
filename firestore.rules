@@ -21,6 +21,8 @@ rules_version = '2';
 //   - activeWorkspaceId: string (optional, 0..128 chars)
 //   - email: string (optional, empty or valid email <= 254 chars)
 //   - displayName: string (optional, 0..120 chars)
+//   - agentSafetyMode: string (optional, enum: 'smart_safe' | 'autopilot' | 'read_only')
+//   - localBridgeEnabled: bool (optional)
 // Access: Strictly owner-only (PII protected).
 //
 // Collection: workspaces
@@ -107,7 +109,8 @@ rules_version = '2';
 //     tonMiles (req, 0..10000000), cumulativeReelTonMiles (req, 0..100000000),
 //     tonMilesSinceLastSlipAfter (req, 0..100000000), tonMilesSinceLastCutAfter (req, 0..100000000),
 //     notes (opt, 0..2000), createdByUid (req, immutable, == auth.uid on create),
-//     createdByName (req, 0..120).
+//     createdByName (req, 0..120), source (opt, 'ui'|'ai_mcp'|'ai_cli'|'ddr_import'),
+//     agentBatchId (opt, 0..128), sourceFile (opt, 0..260), dedupeHash (opt, 0..128).
 // Access: Read by members; create by admin/editor; update/delete by admin or creator editor.
 //
 // Subcollection: workspaces/{workspaceId}/slipCuts/{eventId}
@@ -119,8 +122,64 @@ rules_version = '2';
 //     tonMilesAtEvent (req, 0..100000000), tonMilesSincePrevSlip (req, 0..100000000),
 //     tonMilesSincePrevCut (req, 0..100000000), remainingLengthAfterFt (req, 0..100000),
 //     averageTonMilesPerFtCut (opt, 0..10000000), notes (opt, 0..2000),
-//     createdByUid (req, immutable, == auth.uid on create), createdByName (req, 0..120).
+//     createdByUid (req, immutable, == auth.uid on create), createdByName (req, 0..120),
+//     source (opt, 'ui'|'ai_mcp'|'ai_cli'|'ddr_import'), agentBatchId (opt, 0..128),
+//     sourceFile (opt, 0..260), dedupeHash (opt, 0..128).
 // Access: Read by members; create by admin/editor; update/delete by admin only (audit trail).
+//
+// Subcollection: workspaces/{workspaceId}/stagedBatches/{batchId}
+// Fields:
+//   - id (req, immutable, == batchId), workspaceId (req, immutable, == workspaceId),
+//     rigId (req, 1..128), reelId (req, 1..128), title (req, 1..200),
+//     sourceType (req, 'ddr_import'|'agent_bulk'|'manual_stage'), agentClient (req, 1..120),
+//     status (req, 'pending_review'|'committed'|'rejected'|'rolled_back'),
+//     fileCount (req, int 0..1000), sourceFiles (req, list <= 500),
+//     operations (req, list <= 500), slipCuts (req, list <= 200),
+//     bhaPresets (req, list <= 50), skippedDuplicates (req, int 0..5000),
+//     issues (req, list <= 500), beforeStats (req, StagedBatchStats map),
+//     afterStats (req, StagedBatchStats map), createdByUid (req, immutable, == auth.uid on create),
+//     createdByName (req, 0..120), createdAt (req, immutable), updatedAt (req),
+//     committedAt (opt), committedByUid (opt, 0..128).
+// Access: Read by members; create by admin/editor; update/delete by admin or creator editor.
+//
+// Subcollection: workspaces/{workspaceId}/agentAudit/{auditId}
+// Fields:
+//   - id (req, immutable, == auditId), batchId (req, immutable, 1..128),
+//     workspaceId (req, immutable, == workspaceId), actorUid (req, immutable, == auth.uid on create),
+//     actorName (req, immutable, 0..120), agentClient (req, immutable, 1..120),
+//     transport (req, immutable, 'mcp'|'cli'|'ui'), action (req, immutable, 1..120),
+//     summary (req, immutable, 0..1000), affectedDocPaths (req, immutable, list <= 1000),
+//     previousSnapshots (req, immutable, list <= 1000),
+//     status (req, 'committed' on create -> 'rolled_back' on update),
+//     timestamp (req, immutable), rolledBackAt (opt), rolledBackByUid (opt, == auth.uid on rollback).
+// Access: Read by members; create by admin/editor; update (rollback only) by admin or actor editor;
+//         delete by admin only.
+//
+// Subcollection: workspaces/{workspaceId}/alertRules/{ruleId}
+// Fields:
+//   - id (req, immutable, == ruleId), workspaceId (req, immutable, == workspaceId),
+//     rigId (opt, 0..128), reelId (opt, 0..128), name (req, 1..160),
+//     type (req, AlertRuleType enum), enabled (req, bool), severity (req, 'info'|'warning'|'critical'),
+//     thresholdValue (opt, number), unit (opt, 0..40), schedule (opt, AlertSchedule map),
+//     channels (req, { inApp: bool, osNotification: bool, webhook: bool }),
+//     cooldownMinutes (req, number 0..100000), lastTriggeredAt (opt),
+//     createdByUid (req, immutable, == auth.uid on create), createdAt (req, immutable), updatedAt (req).
+// Access: Read by members; create/update/delete by admin or editor.
+//
+// Subcollection: workspaces/{workspaceId}/alerts/{alertId}
+// Fields:
+//   - id (req, immutable, == alertId), workspaceId (req, immutable, == workspaceId),
+//     ruleId (opt, 0..128), rigId (opt, 0..128), reelId (opt, 0..128),
+//     title (req, 1..200), message (req, 0..2000), severity (req, 'info'|'warning'|'critical'),
+//     status (req, 'active'|'snoozed'|'acknowledged'|'resolved'),
+//     snoozedUntil (opt), triggeredAt (req, immutable), resolvedAt (opt), metadata (opt, map <= 50).
+// Access: Read by members; create/update by admin or editor; delete by admin only.
+//
+// Subcollection: workspaces/{workspaceId}/integrations/{docId}
+// Fields:
+//   - enabled (req, bool), targets (req, list<WebhookTarget> <= 20),
+//     updatedAt (req), updatedByUid (opt, 1..128).
+// Access: Strictly workspace admin only (protects Telegram Bot tokens & webhook URLs).
 //
 // ===============================================================
 
@@ -284,6 +343,14 @@ service cloud.firestore {
       return tour in ['day', 'night'];
     }
 
+    function isValidDataEntrySource(src) {
+      return src in ['ui', 'ai_mcp', 'ai_cli', 'ddr_import'];
+    }
+
+    function isValidAlertSeverity(sev) {
+      return sev in ['info', 'warning', 'critical'];
+    }
+
     // ===============================================================
     // Workspace RBAC Helpers (Single Parent Lookup + Orphan Guard)
     // ===============================================================
@@ -320,7 +387,8 @@ service cloud.firestore {
       return hasOnlyAllowedFields([
           'language', 'unitSystem', 'theme', 'autoCheckUpdates',
           'companyName', 'companyLogoDataUrl', 'reportLanguage',
-          'activeWorkspaceId', 'email', 'displayName', 'updatedAt'
+          'activeWorkspaceId', 'email', 'displayName', 'updatedAt',
+          'agentSafetyMode', 'localBridgeEnabled'
         ]) &&
         hasRequiredFields(['updatedAt']) &&
         isValidDateString(data.updatedAt) &&
@@ -333,7 +401,9 @@ service cloud.firestore {
         (!('reportLanguage' in data) || data.reportLanguage == null || data.reportLanguage in ['en', 'ar']) &&
         isOptionalString(data, 'activeWorkspaceId', 0, 128) &&
         isOptionalEmail(data, 'email') &&
-        isOptionalString(data, 'displayName', 0, 120);
+        isOptionalString(data, 'displayName', 0, 120) &&
+        (!('agentSafetyMode' in data) || data.agentSafetyMode == null || data.agentSafetyMode in ['smart_safe', 'autopilot', 'read_only']) &&
+        isOptionalBool(data, 'localBridgeEnabled');
     }
 
     // 2. Workspace & Member Roster
@@ -634,26 +704,28 @@ service cloud.firestore {
         isOptionalNumberRange(sec, 'totalWeightLbs', 0, 2000000);
     }
 
-    function isValidBhaSectionAt(list, idx) {
-      return idx >= list.size() || isValidBhaSection(list[idx]);
+    function isValidBhaSectionAt(sections, idx) {
+      return idx >= sections.size() || isValidBhaSection(sections[idx]);
     }
 
-    function isValidBhaSectionBatch5(list, base) {
-      return isValidBhaSectionAt(list, base) &&
-        isValidBhaSectionAt(list, base + 1) &&
-        isValidBhaSectionAt(list, base + 2) &&
-        isValidBhaSectionAt(list, base + 3) &&
-        isValidBhaSectionAt(list, base + 4);
+    function isValidBhaSectionBatch5(sections, base) {
+      return sections.size() <= base || (
+        isValidBhaSectionAt(sections, base) &&
+        isValidBhaSectionAt(sections, base + 1) &&
+        isValidBhaSectionAt(sections, base + 2) &&
+        isValidBhaSectionAt(sections, base + 3) &&
+        isValidBhaSectionAt(sections, base + 4)
+      );
     }
 
-    function isValidBhaSections(list) {
-      return list is list &&
-        list.size() <= 25 &&
-        isValidBhaSectionBatch5(list, 0) &&
-        isValidBhaSectionBatch5(list, 5) &&
-        isValidBhaSectionBatch5(list, 10) &&
-        isValidBhaSectionBatch5(list, 15) &&
-        isValidBhaSectionBatch5(list, 20);
+    function isValidBhaSections(sections) {
+      return sections is list &&
+        sections.size() <= 25 &&
+        isValidBhaSectionBatch5(sections, 0) &&
+        isValidBhaSectionBatch5(sections, 5) &&
+        isValidBhaSectionBatch5(sections, 10) &&
+        isValidBhaSectionBatch5(sections, 15) &&
+        isValidBhaSectionBatch5(sections, 20);
     }
 
     function isValidBhaPreset(data, workspaceId, presetId) {
@@ -690,7 +762,8 @@ service cloud.firestore {
           'bhaSections', 'cycleCount', 'strokeLengthFt', 'hookLoadLbs',
           'tonMiles', 'cumulativeReelTonMiles',
           'tonMilesSinceLastSlipAfter', 'tonMilesSinceLastCutAfter',
-          'notes', 'createdByUid', 'createdByName'
+          'notes', 'createdByUid', 'createdByName',
+          'source', 'agentBatchId', 'sourceFile', 'dedupeHash'
         ]) &&
         hasRequiredFields([
           'id', 'workspaceId', 'rigId', 'reelId', 'wellName', 'timestamp',
@@ -741,7 +814,11 @@ service cloud.firestore {
         isValidNumberRange(data.tonMilesSinceLastCutAfter, 0, 100000000) &&
         isOptionalString(data, 'notes', 0, 2000) &&
         isNonEmptyString(data.createdByUid, 1, 128) &&
-        isBoundedString(data.createdByName, 120);
+        isBoundedString(data.createdByName, 120) &&
+        (!('source' in data) || data.source == null || isValidDataEntrySource(data.source)) &&
+        isOptionalString(data, 'agentBatchId', 0, 128) &&
+        isOptionalString(data, 'sourceFile', 0, 260) &&
+        isOptionalString(data, 'dedupeHash', 0, 128);
     }
 
     // 4e. Slip-and-Cut Maintenance Events (Audit Trail)
@@ -751,7 +828,8 @@ service cloud.firestore {
           'action', 'slippedLengthFt', 'cutLengthFt', 'tonMilesAtEvent',
           'tonMilesSincePrevSlip', 'tonMilesSincePrevCut',
           'remainingLengthAfterFt', 'averageTonMilesPerFtCut',
-          'notes', 'createdByUid', 'createdByName'
+          'notes', 'createdByUid', 'createdByName',
+          'source', 'agentBatchId', 'sourceFile', 'dedupeHash'
         ]) &&
         hasRequiredFields([
           'id', 'workspaceId', 'rigId', 'reelId', 'timestamp', 'tour',
@@ -778,7 +856,261 @@ service cloud.firestore {
         isOptionalNumberRange(data, 'averageTonMilesPerFtCut', 0, 10000000) &&
         isOptionalString(data, 'notes', 0, 2000) &&
         isNonEmptyString(data.createdByUid, 1, 128) &&
-        isBoundedString(data.createdByName, 120);
+        isBoundedString(data.createdByName, 120) &&
+        (!('source' in data) || data.source == null || isValidDataEntrySource(data.source)) &&
+        isOptionalString(data, 'agentBatchId', 0, 128) &&
+        isOptionalString(data, 'sourceFile', 0, 260) &&
+        isOptionalString(data, 'dedupeHash', 0, 128);
+    }
+
+    // 4f. Staged Batches (AI Agent / DDR Import Review Queue)
+    function isValidStagedBatchStats(stats) {
+      return stats is map &&
+        stats.keys().hasAll([
+          'totalTonMiles', 'remainingLengthFt', 'totalCutFt',
+          'tonMilesSinceLastSlip', 'tonMilesSinceLastCut',
+          'slipProgressPct', 'cutProgressPct'
+        ]) &&
+        stats.keys().hasOnly([
+          'totalTonMiles', 'remainingLengthFt', 'totalCutFt',
+          'tonMilesSinceLastSlip', 'tonMilesSinceLastCut',
+          'slipProgressPct', 'cutProgressPct'
+        ]) &&
+        isValidNumberRange(stats.totalTonMiles, 0, 100000000) &&
+        isValidNumberRange(stats.remainingLengthFt, 0, 100000) &&
+        isValidNumberRange(stats.totalCutFt, 0, 100000) &&
+        isValidNumberRange(stats.tonMilesSinceLastSlip, 0, 100000000) &&
+        isValidNumberRange(stats.tonMilesSinceLastCut, 0, 100000000) &&
+        isValidNumberRange(stats.slipProgressPct, 0, 1000000) &&
+        isValidNumberRange(stats.cutProgressPct, 0, 1000000);
+    }
+
+    function isValidStagedBatch(data, workspaceId, batchId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'title', 'sourceType',
+          'agentClient', 'status', 'fileCount', 'sourceFiles', 'operations',
+          'slipCuts', 'bhaPresets', 'skippedDuplicates', 'issues',
+          'beforeStats', 'afterStats', 'createdByUid', 'createdByName',
+          'createdAt', 'updatedAt', 'committedAt', 'committedByUid'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'title', 'sourceType',
+          'agentClient', 'status', 'fileCount', 'sourceFiles', 'operations',
+          'slipCuts', 'bhaPresets', 'skippedDuplicates', 'issues',
+          'beforeStats', 'afterStats', 'createdByUid', 'createdByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == batchId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.rigId, 1, 128) &&
+        isNonEmptyString(data.reelId, 1, 128) &&
+        isNonEmptyString(data.title, 1, 200) &&
+        data.sourceType in ['ddr_import', 'agent_bulk', 'manual_stage'] &&
+        isNonEmptyString(data.agentClient, 1, 120) &&
+        data.status in ['pending_review', 'committed', 'rejected', 'rolled_back'] &&
+        isValidIntRange(data.fileCount, 0, 1000) &&
+        data.sourceFiles is list &&
+        data.sourceFiles.size() <= 500 &&
+        (data.sourceFiles.size() == 0 || isBoundedString(data.sourceFiles[0], 260)) &&
+        data.operations is list &&
+        data.operations.size() <= 500 &&
+        (data.operations.size() == 0 || data.operations[0] is map) &&
+        data.slipCuts is list &&
+        data.slipCuts.size() <= 200 &&
+        (data.slipCuts.size() == 0 || data.slipCuts[0] is map) &&
+        data.bhaPresets is list &&
+        data.bhaPresets.size() <= 50 &&
+        (data.bhaPresets.size() == 0 || data.bhaPresets[0] is map) &&
+        isValidIntRange(data.skippedDuplicates, 0, 5000) &&
+        data.issues is list &&
+        data.issues.size() <= 500 &&
+        (data.issues.size() == 0 || data.issues[0] is map) &&
+        isValidStagedBatchStats(data.beforeStats) &&
+        isValidStagedBatchStats(data.afterStats) &&
+        isNonEmptyString(data.createdByUid, 1, 128) &&
+        isBoundedString(data.createdByName, 120) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt) &&
+        isOptionalDateString(data, 'committedAt') &&
+        isOptionalString(data, 'committedByUid', 1, 128);
+    }
+
+    // 4g. Agent Audit Log (Immutable Commit & Rollback Ledger)
+    function isValidAgentAudit(data, workspaceId, auditId) {
+      return hasOnlyAllowedFields([
+          'id', 'batchId', 'workspaceId', 'actorUid', 'actorName',
+          'agentClient', 'transport', 'action', 'summary',
+          'affectedDocPaths', 'previousSnapshots', 'status', 'timestamp',
+          'rolledBackAt', 'rolledBackByUid'
+        ]) &&
+        hasRequiredFields([
+          'id', 'batchId', 'workspaceId', 'actorUid', 'actorName',
+          'agentClient', 'transport', 'action', 'summary',
+          'affectedDocPaths', 'previousSnapshots', 'status', 'timestamp'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == auditId &&
+        isNonEmptyString(data.batchId, 1, 128) &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.actorUid, 1, 128) &&
+        isBoundedString(data.actorName, 120) &&
+        isNonEmptyString(data.agentClient, 1, 120) &&
+        data.transport in ['mcp', 'cli', 'ui'] &&
+        isNonEmptyString(data.action, 1, 120) &&
+        isBoundedString(data.summary, 1000) &&
+        data.affectedDocPaths is list &&
+        data.affectedDocPaths.size() <= 1000 &&
+        (data.affectedDocPaths.size() == 0 || isBoundedString(data.affectedDocPaths[0], 500)) &&
+        data.previousSnapshots is list &&
+        data.previousSnapshots.size() <= 1000 &&
+        (data.previousSnapshots.size() == 0 || data.previousSnapshots[0] is map) &&
+        data.status in ['committed', 'rolled_back'] &&
+        isValidDateString(data.timestamp) &&
+        isOptionalDateString(data, 'rolledBackAt') &&
+        isOptionalString(data, 'rolledBackByUid', 1, 128);
+    }
+
+    // 4h. Alert Rules
+    function isValidAlertSchedule(sched) {
+      return sched is map &&
+        sched.keys().hasAll(['kind']) &&
+        sched.keys().hasOnly([
+          'kind', 'runAtIso', 'dayOfWeek', 'timeHHMM', 'inactivityHours'
+        ]) &&
+        sched.kind in ['once', 'daily', 'weekly', 'interval'] &&
+        isOptionalDateString(sched, 'runAtIso') &&
+        isOptionalNumberRange(sched, 'dayOfWeek', 0, 6) &&
+        isOptionalString(sched, 'timeHHMM', 0, 10) &&
+        isOptionalNumberRange(sched, 'inactivityHours', 0, 100000);
+    }
+
+    function isValidAlertChannels(channels) {
+      return channels is map &&
+        channels.keys().hasAll(['inApp', 'osNotification', 'webhook']) &&
+        channels.keys().hasOnly(['inApp', 'osNotification', 'webhook']) &&
+        channels.inApp is bool &&
+        channels.osNotification is bool &&
+        channels.webhook is bool;
+    }
+
+    function isValidAlertRule(data, workspaceId, ruleId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'rigId', 'reelId', 'name', 'type',
+          'enabled', 'severity', 'thresholdValue', 'unit', 'schedule',
+          'channels', 'cooldownMinutes', 'lastTriggeredAt',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'name', 'type', 'enabled', 'severity',
+          'channels', 'cooldownMinutes', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == ruleId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isOptionalString(data, 'rigId', 0, 128) &&
+        isOptionalString(data, 'reelId', 0, 128) &&
+        isNonEmptyString(data.name, 1, 160) &&
+        data.type in [
+          'slip_threshold', 'cut_threshold', 'reserve_low',
+          'ton_mile_milestone', 'efficiency_drop', 'design_factor_low',
+          'scheduled_reminder', 'inactivity_reminder', 'forecast_days',
+          'ddr_anomaly'
+        ] &&
+        data.enabled is bool &&
+        isValidAlertSeverity(data.severity) &&
+        isOptionalNumberRange(data, 'thresholdValue', -1000000, 100000000) &&
+        isOptionalString(data, 'unit', 0, 40) &&
+        (!('schedule' in data) || data.schedule == null || isValidAlertSchedule(data.schedule)) &&
+        isValidAlertChannels(data.channels) &&
+        isValidNumberRange(data.cooldownMinutes, 0, 100000) &&
+        isOptionalDateString(data, 'lastTriggeredAt') &&
+        isNonEmptyString(data.createdByUid, 1, 128) &&
+        isValidDateString(data.createdAt) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    // 4i. Alert Events
+    function isValidAlertEvent(data, workspaceId, alertId) {
+      return hasOnlyAllowedFields([
+          'id', 'workspaceId', 'ruleId', 'rigId', 'reelId',
+          'title', 'message', 'severity', 'status',
+          'snoozedUntil', 'triggeredAt', 'resolvedAt', 'metadata'
+        ]) &&
+        hasRequiredFields([
+          'id', 'workspaceId', 'title', 'message',
+          'severity', 'status', 'triggeredAt'
+        ]) &&
+        isNonEmptyString(data.id, 1, 128) &&
+        data.id == alertId &&
+        data.workspaceId is string &&
+        data.workspaceId == workspaceId &&
+        isOptionalString(data, 'ruleId', 0, 128) &&
+        isOptionalString(data, 'rigId', 0, 128) &&
+        isOptionalString(data, 'reelId', 0, 128) &&
+        isNonEmptyString(data.title, 1, 200) &&
+        isBoundedString(data.message, 2000) &&
+        isValidAlertSeverity(data.severity) &&
+        data.status in ['active', 'snoozed', 'acknowledged', 'resolved'] &&
+        isOptionalDateString(data, 'snoozedUntil') &&
+        isValidDateString(data.triggeredAt) &&
+        isOptionalDateString(data, 'resolvedAt') &&
+        (!('metadata' in data) || data.metadata == null || (data.metadata is map && data.metadata.size() <= 50));
+    }
+
+    // 4j. Integrations / Webhooks (Admin-Only Secret Targets)
+    function isValidWebhookTarget(target) {
+      return target is map &&
+        target.keys().hasAll([
+          'id', 'name', 'provider', 'urlOrBotToken', 'minSeverity', 'enabled'
+        ]) &&
+        target.keys().hasOnly([
+          'id', 'name', 'provider', 'urlOrBotToken', 'chatId',
+          'secretHeader', 'minSeverity', 'enabled'
+        ]) &&
+        isNonEmptyString(target.id, 1, 128) &&
+        isNonEmptyString(target.name, 1, 120) &&
+        target.provider in ['telegram', 'slack', 'teams', 'generic_http'] &&
+        isNonEmptyString(target.urlOrBotToken, 1, 1000) &&
+        isOptionalString(target, 'chatId', 0, 128) &&
+        isOptionalString(target, 'secretHeader', 0, 500) &&
+        isValidAlertSeverity(target.minSeverity) &&
+        target.enabled is bool;
+    }
+
+    function isValidWebhookTargetAt(targets, idx) {
+      return idx >= targets.size() || isValidWebhookTarget(targets[idx]);
+    }
+
+    function isValidWebhookTargetBatch5(targets, base) {
+      return targets.size() <= base || (
+        isValidWebhookTargetAt(targets, base) &&
+        isValidWebhookTargetAt(targets, base + 1) &&
+        isValidWebhookTargetAt(targets, base + 2) &&
+        isValidWebhookTargetAt(targets, base + 3) &&
+        isValidWebhookTargetAt(targets, base + 4)
+      );
+    }
+
+    function isValidWebhookTargets(targets) {
+      return targets is list &&
+        targets.size() <= 20 &&
+        isValidWebhookTargetBatch5(targets, 0) &&
+        isValidWebhookTargetBatch5(targets, 5) &&
+        isValidWebhookTargetBatch5(targets, 10) &&
+        isValidWebhookTargetBatch5(targets, 15);
+    }
+
+    function isValidIntegrationConfig(data) {
+      return hasOnlyAllowedFields(['enabled', 'targets', 'updatedAt', 'updatedByUid']) &&
+        hasRequiredFields(['enabled', 'targets', 'updatedAt']) &&
+        data.enabled is bool &&
+        isValidWebhookTargets(data.targets) &&
+        isValidDateString(data.updatedAt) &&
+        isOptionalString(data, 'updatedByUid', 1, 128);
     }
 
     // ===============================================================
@@ -897,6 +1229,109 @@ service cloud.firestore {
           isValidSlipCutEvent(request.resource.data, workspaceId, eventId) &&
           uidNotModified('createdByUid') &&
           areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdByUid']);
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+
+      // 4f. Staged Batches Subcollection (AI Agent & DDR Import Review Queue)
+      match /stagedBatches/{batchId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidStagedBatch(request.resource.data, workspaceId, batchId) &&
+          uidUnchanged('createdByUid') &&
+          request.resource.data.status in ['pending_review', 'committed'] &&
+          (!('committedByUid' in request.resource.data) ||
+            request.resource.data.committedByUid == null ||
+            request.resource.data.committedByUid == request.auth.uid);
+        allow update: if isValidStagedBatch(request.resource.data, workspaceId, batchId) &&
+          uidNotModified('createdByUid') &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdByUid', 'createdAt']) &&
+          (
+            isWorkspaceAdmin(workspaceId) ||
+            (isWorkspaceEditorOrAdmin(workspaceId) && isDocOwner('createdByUid'))
+          ) &&
+          (
+            request.resource.data.status == resource.data.status ||
+            (resource.data.status == 'pending_review' && request.resource.data.status in ['committed', 'rejected']) ||
+            (resource.data.status == 'committed' && request.resource.data.status == 'rolled_back')
+          ) &&
+          (
+            !('committedByUid' in request.resource.data.diff(resource.data).affectedKeys()) ||
+            request.resource.data.committedByUid == null ||
+            request.resource.data.committedByUid == request.auth.uid
+          );
+        allow delete: if isWorkspaceAdmin(workspaceId) ||
+          (isWorkspaceEditorOrAdmin(workspaceId) && isDocOwner('createdByUid'));
+      }
+
+      // 4g. Agent Audit Subcollection (Commit & Rollback Ledger)
+      match /agentAudit/{auditId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidAgentAudit(request.resource.data, workspaceId, auditId) &&
+          uidUnchanged('actorUid') &&
+          request.resource.data.status == 'committed' &&
+          (!('rolledBackAt' in request.resource.data) || request.resource.data.rolledBackAt == null) &&
+          (!('rolledBackByUid' in request.resource.data) || request.resource.data.rolledBackByUid == null);
+        allow update: if isValidAgentAudit(request.resource.data, workspaceId, auditId) &&
+          uidNotModified('actorUid') &&
+          areImmutableFieldsUnchanged([
+            'id', 'batchId', 'workspaceId', 'actorUid', 'actorName',
+            'agentClient', 'transport', 'action', 'summary',
+            'affectedDocPaths', 'previousSnapshots', 'timestamp'
+          ]) &&
+          (
+            isWorkspaceAdmin(workspaceId) ||
+            (isWorkspaceEditorOrAdmin(workspaceId) && isDocOwner('actorUid'))
+          ) &&
+          resource.data.status == 'committed' &&
+          request.resource.data.status == 'rolled_back' &&
+          'rolledBackByUid' in request.resource.data &&
+          request.resource.data.rolledBackByUid is string &&
+          request.resource.data.rolledBackByUid == request.auth.uid &&
+          'rolledBackAt' in request.resource.data &&
+          isValidDateString(request.resource.data.rolledBackAt);
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+
+      // 4h. Alert Rules Subcollection
+      match /alertRules/{ruleId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidAlertRule(request.resource.data, workspaceId, ruleId) &&
+          uidUnchanged('createdByUid');
+        allow update: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidAlertRule(request.resource.data, workspaceId, ruleId) &&
+          uidNotModified('createdByUid') &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdByUid', 'createdAt']);
+        allow delete: if isWorkspaceEditorOrAdmin(workspaceId);
+      }
+
+      // 4i. Alert Events Subcollection
+      match /alerts/{alertId} {
+        allow read: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidAlertEvent(request.resource.data, workspaceId, alertId);
+        allow update: if isWorkspaceEditorOrAdmin(workspaceId) &&
+          isValidAlertEvent(request.resource.data, workspaceId, alertId) &&
+          areImmutableFieldsUnchanged(['id', 'workspaceId', 'triggeredAt']);
+        allow delete: if isWorkspaceAdmin(workspaceId);
+      }
+
+      // 4j. Integrations / Webhooks Subcollection (Strictly Admin-Only Secrets)
+      match /integrations/{docId} {
+        allow read: if isWorkspaceAdmin(workspaceId);
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+          isValidIdSegment(docId, 1, 128) &&
+          isValidIntegrationConfig(request.resource.data) &&
+          (!('updatedByUid' in request.resource.data) ||
+            request.resource.data.updatedByUid == null ||
+            request.resource.data.updatedByUid == request.auth.uid);
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+          isValidIdSegment(docId, 1, 128) &&
+          isValidIntegrationConfig(request.resource.data) &&
+          (!('updatedByUid' in request.resource.data) ||
+            request.resource.data.updatedByUid == null ||
+            request.resource.data.updatedByUid == request.auth.uid);
         allow delete: if isWorkspaceAdmin(workspaceId);
       }
     }

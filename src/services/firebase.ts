@@ -13,6 +13,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -29,8 +30,22 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { TranslationKey } from '../i18n';
+
+export const FIREBASE_WEB_CLIENT_ID =
+  '363530597169-50fa8512411tsl00klcmrqch4fmlmpr5.apps.googleusercontent.com';
+
+interface RiglineGoogleAuthPlugin {
+  signIn(options: { webClientId: string }): Promise<{
+    idToken: string;
+    email?: string;
+    displayName?: string;
+  }>;
+  signOut(): Promise<void>;
+}
+
+const RiglineGoogleAuth = registerPlugin<RiglineGoogleAuthPlugin>('RiglineGoogleAuth');
 
 // ─── Firebase Configuration (firebase-setup/web-config.json) ─────────────────
 
@@ -200,18 +215,62 @@ export async function signInWithEmail(email: string, password: string): Promise<
 }
 
 /**
- * Signs in with Google via popup.
- * Handles Android WebView / blocked-popup environments cleanly with an informative AuthServiceError
- * (and exposes `signInWithGoogleRedirect` when the user chooses redirect fallback).
+ * Signs in with Google following RFC 8252:
+ *  - Windows Electron: opens real system browser via loopback OAuth and exchanges ID token via `signInWithCredential`.
+ *  - Android Capacitor: invokes native AndroidX Credential Manager (`RiglineGoogleAuth`) and exchanges ID token.
+ *  - Web Browser: standard `signInWithPopup` (with optional redirect fallback).
  */
 export async function signInWithGoogle(options?: {
   allowRedirectFallback?: boolean;
 }): Promise<AuthUser | null> {
+  // 1. Electron Desktop RFC 8252 System Browser OAuth
+  const desktop =
+    typeof window !== 'undefined'
+      ? (window as unknown as {
+          riglineDesktop?: {
+            isElectron?: boolean;
+            startGoogleOAuth?: () => Promise<{ ok: boolean; idToken?: string; accessToken?: string; error?: string }>;
+          };
+        }).riglineDesktop
+      : undefined;
+
+  if (desktop?.isElectron && typeof desktop.startGoogleOAuth === 'function') {
+    try {
+      const res = await desktop.startGoogleOAuth();
+      if (!res?.ok || (!res.idToken && !res.accessToken)) {
+        throw new Error(res?.error || 'Google Sign-In was canceled or failed in browser.');
+      }
+      const cred = GoogleAuthProvider.credential(res.idToken || null, res.accessToken || undefined);
+      const userCred = await signInWithCredential(auth, cred);
+      return mapFirebaseUser(userCred.user);
+    } catch (err) {
+      throw normalizeAuthError(err);
+    }
+  }
+
+  // 2. Android Capacitor Native Credential Manager Sign-In
   const isCapacitorNative =
     typeof Capacitor !== 'undefined' &&
     typeof Capacitor.isNativePlatform === 'function' &&
     Capacitor.isNativePlatform();
 
+  if (isCapacitorNative && Capacitor.getPlatform() === 'android') {
+    try {
+      const nativeRes = await RiglineGoogleAuth.signIn({
+        webClientId: FIREBASE_WEB_CLIENT_ID,
+      });
+      if (!nativeRes?.idToken) {
+        throw new Error('Google Sign-In did not return an ID token.');
+      }
+      const cred = GoogleAuthProvider.credential(nativeRes.idToken);
+      const userCred = await signInWithCredential(auth, cred);
+      return mapFirebaseUser(userCred.user);
+    } catch (err) {
+      throw normalizeAuthError(err);
+    }
+  }
+
+  // 3. Standard Web Browser Popup
   try {
     const credential = await signInWithPopup(auth, googleProvider);
     return mapFirebaseUser(credential.user);
@@ -227,15 +286,6 @@ export async function signInWithGoogle(options?: {
     if (shouldTryRedirect) {
       await signInWithRedirect(auth, googleProvider);
       return null;
-    }
-
-    if (isCapacitorNative && normalized.code === 'auth/popup-blocked') {
-      throw new AuthServiceError(
-        normalized.code,
-        'Google Sign-In popup is restricted inside the Android WebView. Use Email & Password sign-in or choose redirect sign-in.',
-        'auth.errPopupBlocked',
-        true,
-      );
     }
 
     throw normalized;

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   Calculator,
   ClipboardList,
   Cloud,
@@ -9,6 +10,7 @@ import {
   Eye,
   FileText,
   HardDrive,
+  Layers,
   LayoutDashboard,
   Menu,
   Moon,
@@ -32,6 +34,7 @@ interface NavItem {
     | 'nav.operations'
     | 'nav.rigsReels'
     | 'nav.reports'
+    | 'nav.alerts'
     | 'nav.team'
     | 'nav.settings';
   icon: React.ComponentType<{ className?: string }>;
@@ -43,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'logbook', labelKey: 'nav.operations', icon: ClipboardList },
   { id: 'rigsReels', labelKey: 'nav.rigsReels', icon: Sliders },
   { id: 'reports', labelKey: 'nav.reports', icon: FileText },
+  { id: 'alerts', labelKey: 'nav.alerts', icon: Bell },
   { id: 'team', labelKey: 'nav.team', icon: Users },
   { id: 'settings', labelKey: 'nav.settings', icon: Settings },
 ];
@@ -74,6 +78,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     selectActiveReel,
     activeReelStatus,
     openSlipCutModal,
+    pendingStagedCount,
+    activeAlertsCount,
+    openStagingModal,
     updateCheck,
     openUpdateModal,
     appVersion,
@@ -218,7 +225,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     active ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'
                   }`}
                 />
-                <span className="truncate">{t(item.labelKey)}</span>
+                <span className="flex-1 truncate text-start">{t(item.labelKey)}</span>
+                {item.id === 'alerts' && activeAlertsCount > 0 && (
+                  <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                    {activeAlertsCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -310,8 +322,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               )}
             </div>
 
-            {/* Right: Sync Pill + Quick Toggles + Update Badge */}
+            {/* Right: Staging Pill + Sync Pill + Quick Toggles + Update Badge */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {pendingStagedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openStagingModal()}
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-extrabold text-sky-700 transition hover:bg-sky-500/25 dark:text-sky-300"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>{t('agent.pendingBadge', { count: pendingStagedCount })}</span>
+                </button>
+              )}
               {updateCheck?.hasUpdate && (
                 <button
                   type="button"
@@ -507,7 +529,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     }`}
                   >
                     <Icon className="h-5 w-5 shrink-0" />
-                    <span>{t(item.labelKey)}</span>
+                    <span className="flex-1 text-start">{t(item.labelKey)}</span>
+                    {item.id === 'alerts' && activeAlertsCount > 0 && (
+                      <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                        {activeAlertsCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}

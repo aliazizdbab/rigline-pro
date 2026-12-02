@@ -10,10 +10,11 @@
 
 Download the latest signed installers directly from GitHub Releases:
 
-👉 **[Download Latest Release (`v1.0.0+`)](https://github.com/aliazizdbab/rigline-pro/releases/latest)**
+👉 **[Download Latest Release (`v2.0.0+`)](https://github.com/aliazizdbab/rigline-pro/releases/latest)**
 
-- **Windows (64-bit Installer)**: `RigLine-Pro-Setup-<version>.exe`
+- **Windows (64-bit Installer + Bundled MCP & CLI)**: `RigLine-Pro-Setup-<version>.exe`
 - **Android (Signed Release APK)**: `RigLine-Pro-<version>.apk`
+- **Standalone Multi-OS MCP & CLI Bundle (Linux / macOS / Windows)**: `rigline-agent-<version>.tgz`
 
 ---
 
@@ -28,7 +29,23 @@ Download the latest signed installers directly from GitHub Releases:
 ### Offline-First Rig Operations & Team Sync
 - **Works 100% Offline**: Local IndexedDB persistence in Guest Mode plus persistent multi-tab Firestore offline cache when signed into a Cloud Team Workspace.
 - **Role-Based Team Workspaces**: Create rig workspaces, invite crew members via invite codes, and manage `Admin`, `Editor`, and `Viewer` permissions with Email/Password or Google Sign-In.
-- **Bilingual UI & Official Reports**: Full English (LTR) and Arabic (RTL) interface, Dark/Light industrial themes, printable A4 Official PDF Reports (with company branding, inline SVG trend charts, and 4-role sign-off block), Multi-Sheet Excel (`.xlsx`) exports, and JSON backup/restore.
+- **Bilingual UI & Official Reports**: Full English (LTR) and Arabic (RTL) interface, Dark/Light industrial themes, printable A4 vector PDF Reports (via headless Chromium on Windows Desktop or standalone CLI), Multi-Sheet Excel (`.xlsx`) exports, and JSON backup/restore.
+
+### v2.0.0 AI Agent Control (MCP Server & CLI), 80+ DDR Ingestion & Alerts
+- **Dual MCP (`rigline-mcp`) & CLI (`rigline`)**: 31 Zod-validated MCP tools, 6 resources, 4 workflow prompts, and full CLI parity supporting `stdio`, Streamable HTTP (Bearer-secured), Direct Cloud Firestore REST, Local Electron Bridge (`127.0.0.1:17892` with `X-RigLine-Token`), and Offline Local Mirror.
+- **80+ Daily Drilling Report (DDR) Bulk Ingestion**: Parses `.pdf` (with scanned-page OCR flagging), `.xlsx`/`.xls`, `.docx`, and `.csv` in 10-file chunks, recalculates API RP 9B Ton-Miles independently, deduplicates entries, and flags date gaps, depth regressions, missing cuts, and reel length mismatches.
+- **3 Safety Modes & 1-Click Rollback**: `smart_safe` (stages bulk/DDR changes in a Staging Review Queue), `autopilot`, and `read_only`, with full `AgentAuditEntry` snapshots for instant rollback.
+- **Alerts, Scheduled Reminders & External Webhooks**: Configurable API RP 9B cutoff thresholds, low reserve warnings, inactivity reminders, native Windows/Android OS notifications, and SSRF-safe Telegram, Slack, Microsoft Teams, and custom HTTPS webhooks.
+- **RFC 8252 Native Google Sign-In**: System browser loopback OAuth on Windows Electron and native AndroidX Credential Manager (`RiglineGoogleAuth`) on Android.
+
+### AI Quick Start
+```bash
+# Bundled automatically into user PATH by the Windows installer, or run from rigline-agent-<version>.tgz:
+rigline login
+rigline calc --type round_trip --to 10000 --json
+rigline ddr inspect ./daily_reports
+rigline-mcp          # Connect Antigravity / Claude Desktop / Cursor / VS Code / Gemini CLI via stdio
+```
 
 ---
 

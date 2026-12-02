@@ -37,14 +37,20 @@ import {
 } from 'firebase/firestore';
 import { recomputeReelStatsFromLogs } from '../engine';
 import type {
+  AgentAuditEntry,
+  AlertEvent,
+  AlertRule,
   AppPreferences,
   BhaPreset,
   BhaSection,
+  DataEntrySource,
   OperationEntry,
   Reel,
   Rig,
   SlipCutEvent,
   SlipCutProgram,
+  StagedBatch,
+  WebhookConfig,
   Workspace,
   WorkspaceInvite,
   WorkspaceMember,
@@ -95,6 +101,11 @@ export interface WorkspaceDataSnapshot {
   bhaPresets: BhaPreset[];
   operations: OperationEntry[];
   slipCuts: SlipCutEvent[];
+  stagedBatches: StagedBatch[];
+  agentAudit: AgentAuditEntry[];
+  alertRules: AlertRule[];
+  alerts: AlertEvent[];
+  webhookConfig: WebhookConfig | null;
   sync: SyncMetadata;
 }
 
@@ -304,6 +315,12 @@ function sanitizeBhaPresetDoc(preset: BhaPreset): BhaPreset {
   });
 }
 
+const ALLOWED_SOURCES: readonly DataEntrySource[] = ['ui', 'ai_mcp', 'ai_cli', 'ddr_import'];
+
+function sanitizeEntrySource(src: DataEntrySource | undefined): DataEntrySource | undefined {
+  return src && ALLOWED_SOURCES.includes(src) ? src : undefined;
+}
+
 function sanitizeOperationDoc(op: OperationEntry): OperationEntry {
   return stripUndefined({
     id: op.id.slice(0, 128),
@@ -341,6 +358,10 @@ function sanitizeOperationDoc(op: OperationEntry): OperationEntry {
     notes: op.notes !== undefined ? op.notes.slice(0, 2_000) : undefined,
     createdByUid: op.createdByUid.slice(0, 128),
     createdByName: String(op.createdByName ?? '').slice(0, 120),
+    source: sanitizeEntrySource(op.source),
+    agentBatchId: op.agentBatchId ? op.agentBatchId.slice(0, 128) : undefined,
+    sourceFile: op.sourceFile ? op.sourceFile.slice(0, 260) : undefined,
+    dedupeHash: op.dedupeHash ? op.dedupeHash.slice(0, 128) : undefined,
   });
 }
 
@@ -367,6 +388,10 @@ function sanitizeSlipCutDoc(ev: SlipCutEvent): SlipCutEvent {
     notes: ev.notes !== undefined ? ev.notes.slice(0, 2_000) : undefined,
     createdByUid: ev.createdByUid.slice(0, 128),
     createdByName: String(ev.createdByName ?? '').slice(0, 120),
+    source: sanitizeEntrySource(ev.source),
+    agentBatchId: ev.agentBatchId ? ev.agentBatchId.slice(0, 128) : undefined,
+    sourceFile: ev.sourceFile ? ev.sourceFile.slice(0, 260) : undefined,
+    dedupeHash: ev.dedupeHash ? ev.dedupeHash.slice(0, 128) : undefined,
   });
 }
 
@@ -459,18 +484,23 @@ function wsDocRef(workspaceId: string) {
   return doc(db, 'workspaces', workspaceId);
 }
 
-function wsSubCol(
-  workspaceId: string,
-  name: 'rigs' | 'reels' | 'bhaPresets' | 'operations' | 'slipCuts',
-) {
+type WorkspaceSubcollectionName =
+  | 'rigs'
+  | 'reels'
+  | 'bhaPresets'
+  | 'operations'
+  | 'slipCuts'
+  | 'stagedBatches'
+  | 'agentAudit'
+  | 'alertRules'
+  | 'alerts'
+  | 'integrations';
+
+function wsSubCol(workspaceId: string, name: WorkspaceSubcollectionName) {
   return collection(db, 'workspaces', workspaceId, name);
 }
 
-function wsSubDoc(
-  workspaceId: string,
-  name: 'rigs' | 'reels' | 'bhaPresets' | 'operations' | 'slipCuts',
-  docId: string,
-) {
+function wsSubDoc(workspaceId: string, name: WorkspaceSubcollectionName, docId: string) {
   return doc(db, 'workspaces', workspaceId, name, docId);
 }
 
@@ -559,6 +589,8 @@ export async function saveCloudUserPreferences(
     companyName: prefs.companyName !== undefined ? prefs.companyName.slice(0, 160) : undefined,
     companyLogoDataUrl: assertValidLogoDataUrl(prefs.companyLogoDataUrl),
     reportLanguage: prefs.reportLanguage,
+    agentSafetyMode: prefs.agentSafetyMode,
+    localBridgeEnabled: prefs.localBridgeEnabled,
     activeWorkspaceId: activeWorkspaceId ? activeWorkspaceId.slice(0, 128) : undefined,
     email: user.email || '',
     displayName: (user.displayName || '').slice(0, 120),
@@ -1769,13 +1801,30 @@ export function subscribeWorkspaceData(
     let active = true;
     const emitLocal = async () => {
       try {
-        const [workspaces, rigs, reels, bhaPresets, operations, slipCuts] = await Promise.all([
+        const [
+          workspaces,
+          rigs,
+          reels,
+          bhaPresets,
+          operations,
+          slipCuts,
+          stagedBatches,
+          agentAudit,
+          alertRules,
+          alerts,
+          webhookConfig,
+        ] = await Promise.all([
           localStore.getWorkspaces(),
           localStore.getRigs(ctx.workspaceId),
           localStore.getReels(ctx.workspaceId),
           localStore.getBhaPresets(ctx.workspaceId),
           localStore.getOperations(ctx.workspaceId),
           localStore.getSlipCuts(ctx.workspaceId),
+          localStore.getStagedBatches(ctx.workspaceId),
+          localStore.getAgentAudit(ctx.workspaceId),
+          localStore.getAlertRules(ctx.workspaceId),
+          localStore.getAlerts(ctx.workspaceId),
+          localStore.getWebhookConfig(ctx.workspaceId),
         ]);
         if (!active) return;
 
@@ -1793,6 +1842,15 @@ export function subscribeWorkspaceData(
           bhaPresets: sortByUpdatedDesc(bhaPresets),
           operations: consistent.operations,
           slipCuts: consistent.slipCuts,
+          stagedBatches: [...stagedBatches].sort((a, b) =>
+            a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
+          ),
+          agentAudit: sortByTimestampDesc(agentAudit),
+          alertRules: sortByUpdatedDesc(alertRules),
+          alerts: [...alerts].sort((a, b) =>
+            a.triggeredAt < b.triggeredAt ? 1 : a.triggeredAt > b.triggeredAt ? -1 : 0,
+          ),
+          webhookConfig,
           sync: {
             status: 'guest_local',
             fromCache: true,
@@ -1817,7 +1875,7 @@ export function subscribeWorkspaceData(
     };
   }
 
-  // Cloud mode: aggregate 6 real-time listeners + network status
+  // Cloud mode: aggregate real-time listeners + network status
   const state: {
     workspace: Workspace | null;
     rigs: Rig[];
@@ -1825,6 +1883,11 @@ export function subscribeWorkspaceData(
     bhaPresets: BhaPreset[];
     operations: OperationEntry[];
     slipCuts: SlipCutEvent[];
+    stagedBatches: StagedBatch[];
+    agentAudit: AgentAuditEntry[];
+    alertRules: AlertRule[];
+    alerts: AlertEvent[];
+    webhookConfig: WebhookConfig | null;
     meta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }>;
     error?: string;
   } = {
@@ -1834,6 +1897,11 @@ export function subscribeWorkspaceData(
     bhaPresets: [],
     operations: [],
     slipCuts: [],
+    stagedBatches: [],
+    agentAudit: [],
+    alertRules: [],
+    alerts: [],
+    webhookConfig: null,
     meta: {},
   };
 
@@ -1864,6 +1932,11 @@ export function subscribeWorkspaceData(
       bhaPresets: state.bhaPresets,
       operations: consistent.operations,
       slipCuts: consistent.slipCuts,
+      stagedBatches: state.stagedBatches,
+      agentAudit: state.agentAudit,
+      alertRules: state.alertRules,
+      alerts: state.alerts,
+      webhookConfig: state.webhookConfig,
       sync: {
         status,
         fromCache: anyFromCache,
@@ -1883,6 +1956,33 @@ export function subscribeWorkspaceData(
 
   const wsId = ctx.workspaceId;
   const unsubs: Unsubscribe[] = [];
+  let webhookUnsub: Unsubscribe | null = null;
+
+  const ensureWebhookListener = (ws: Workspace | null) => {
+    const uid = ctx.user?.uid;
+    const isAdmin = Boolean(ws && uid && (ws.ownerUid === uid || ws.members?.[uid]?.role === 'admin'));
+    if (!isAdmin) {
+      if (webhookUnsub) {
+        webhookUnsub();
+        webhookUnsub = null;
+      }
+      state.webhookConfig = null;
+      return;
+    }
+    if (webhookUnsub) return;
+    webhookUnsub = onSnapshot(
+      wsSubDoc(wsId, 'integrations', 'webhooks'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        state.webhookConfig = snap.exists() ? (snap.data() as WebhookConfig) : null;
+        emitCloud();
+      },
+      () => {
+        // Gracefully ignore permission-denied for non-admins
+        state.webhookConfig = null;
+      },
+    );
+  };
 
   unsubs.push(
     onSnapshot(
@@ -1895,6 +1995,7 @@ export function subscribeWorkspaceData(
           fromCache: snap.metadata.fromCache,
           hasPendingWrites: snap.metadata.hasPendingWrites,
         };
+        ensureWebhookListener(state.workspace);
         emitCloud();
       },
       handleErr,
@@ -1986,6 +2087,74 @@ export function subscribeWorkspaceData(
     ),
   );
 
+  unsubs.push(
+    onSnapshot(
+      wsSubCol(wsId, 'stagedBatches'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        state.stagedBatches = snap.docs
+          .map((d) => d.data() as StagedBatch)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+        state.meta.stagedBatches = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        emitCloud();
+      },
+      () => {},
+    ),
+  );
+
+  unsubs.push(
+    onSnapshot(
+      wsSubCol(wsId, 'agentAudit'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        state.agentAudit = sortByTimestampDesc(snap.docs.map((d) => d.data() as AgentAuditEntry));
+        state.meta.agentAudit = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        emitCloud();
+      },
+      () => {},
+    ),
+  );
+
+  unsubs.push(
+    onSnapshot(
+      wsSubCol(wsId, 'alertRules'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        state.alertRules = sortByUpdatedDesc(snap.docs.map((d) => d.data() as AlertRule));
+        state.meta.alertRules = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        emitCloud();
+      },
+      () => {},
+    ),
+  );
+
+  unsubs.push(
+    onSnapshot(
+      wsSubCol(wsId, 'alerts'),
+      { includeMetadataChanges: true },
+      (snap) => {
+        state.alerts = snap.docs
+          .map((d) => d.data() as AlertEvent)
+          .sort((a, b) => (a.triggeredAt < b.triggeredAt ? 1 : a.triggeredAt > b.triggeredAt ? -1 : 0));
+        state.meta.alerts = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        emitCloud();
+      },
+      () => {},
+    ),
+  );
+
   const onNetworkChange = () => emitCloud();
   if (typeof window !== 'undefined') {
     window.addEventListener('online', onNetworkChange);
@@ -1994,9 +2163,380 @@ export function subscribeWorkspaceData(
 
   return () => {
     for (const u of unsubs) u();
+    if (webhookUnsub) webhookUnsub();
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', onNetworkChange);
       window.removeEventListener('offline', onNetworkChange);
     }
   };
+}
+
+// ─── v2.0 Staging, Audit Rollback, Alerts & Webhooks ─────────────────────────
+
+export async function saveStagedBatch(ctx: SyncContext, batch: StagedBatch): Promise<StagedBatch> {
+  const now = new Date().toISOString();
+  const clean = stripUndefined({
+    ...batch,
+    workspaceId: ctx.workspaceId,
+    fileCount: clampInt(batch.fileCount, 0, 1000, 0),
+    skippedDuplicates: clampInt(batch.skippedDuplicates, 0, 5000, 0),
+    createdAt: ensureIsoDateString(batch.createdAt, now),
+    updatedAt: now,
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.putStagedBatch(clean);
+    notifyLocalStoreChanged();
+    return clean;
+  }
+
+  await setDoc(wsSubDoc(ctx.workspaceId, 'stagedBatches', clean.id), clean);
+  return clean;
+}
+
+export async function rejectStagedBatch(ctx: SyncContext, batch: StagedBatch): Promise<void> {
+  const now = new Date().toISOString();
+  const next: StagedBatch = stripUndefined({
+    ...batch,
+    status: 'rejected',
+    updatedAt: now,
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.putStagedBatch(next);
+    notifyLocalStoreChanged();
+    return;
+  }
+
+  await setDoc(wsSubDoc(ctx.workspaceId, 'stagedBatches', batch.id), next);
+}
+
+export async function commitStagedBatch(
+  ctx: SyncContext,
+  batch: StagedBatch,
+): Promise<{ audit: AgentAuditEntry; reel: Reel | null }> {
+  const now = new Date().toISOString();
+  const uid = isLocalMode(ctx) ? LOCAL_GUEST_UID : ctx.user?.uid || batch.createdByUid;
+  const actorName = ctx.user?.displayName || batch.createdByName || LOCAL_GUEST_NAME;
+
+  const affectedDocPaths: string[] = [];
+  const previousSnapshots: AgentAuditEntry['previousSnapshots'] = [];
+
+  const opsToCommit = batch.operations.map((op) =>
+    sanitizeOperationDoc({
+      ...op,
+      workspaceId: ctx.workspaceId,
+      agentBatchId: batch.id,
+      createdByUid: uid,
+      createdByName: op.createdByName || actorName,
+    }),
+  );
+  const scToCommit = batch.slipCuts.map((sc) =>
+    sanitizeSlipCutDoc({
+      ...sc,
+      workspaceId: ctx.workspaceId,
+      agentBatchId: batch.id,
+      createdByUid: uid,
+      createdByName: sc.createdByName || actorName,
+    }),
+  );
+  const presetsToCommit = batch.bhaPresets.map((p) =>
+    sanitizeBhaPresetDoc({
+      ...p,
+      workspaceId: ctx.workspaceId,
+      updatedAt: now,
+    }),
+  );
+
+  for (const op of opsToCommit) {
+    const path = `workspaces/${ctx.workspaceId}/operations/${op.id}`;
+    affectedDocPaths.push(path);
+    previousSnapshots.push({ path, existedBefore: false, previousData: null });
+  }
+  for (const sc of scToCommit) {
+    const path = `workspaces/${ctx.workspaceId}/slipCuts/${sc.id}`;
+    affectedDocPaths.push(path);
+    previousSnapshots.push({ path, existedBefore: false, previousData: null });
+  }
+  for (const p of presetsToCommit) {
+    const path = `workspaces/${ctx.workspaceId}/bhaPresets/${p.id}`;
+    affectedDocPaths.push(path);
+    previousSnapshots.push({ path, existedBefore: false, previousData: null });
+  }
+
+  const audit: AgentAuditEntry = stripUndefined({
+    id: generateId('audit'),
+    batchId: batch.id,
+    workspaceId: ctx.workspaceId,
+    actorUid: uid,
+    actorName,
+    agentClient: batch.agentClient || 'RigLine UI',
+    transport: 'ui',
+    action: 'commit_staged_batch',
+    summary: `${batch.title}: +${opsToCommit.length} ops, +${scToCommit.length} slip/cuts, +${presetsToCommit.length} BHA presets`,
+    affectedDocPaths: affectedDocPaths.slice(0, 1000),
+    previousSnapshots: previousSnapshots.slice(0, 1000),
+    status: 'committed',
+    timestamp: now,
+  });
+
+  const committedBatch: StagedBatch = stripUndefined({
+    ...batch,
+    status: 'committed',
+    committedAt: now,
+    committedByUid: uid,
+    updatedAt: now,
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.putOperationsBatch(opsToCommit);
+    await localStore.putSlipCutsBatch(scToCommit);
+    for (const p of presetsToCommit) {
+      await localStore.putBhaPreset(p);
+    }
+    const recomputed = await recomputeAndPersistReel(ctx, batch.reelId);
+    await localStore.putStagedBatch(committedBatch);
+    await localStore.putAgentAudit(audit);
+    notifyLocalStoreChanged();
+    return { audit, reel: recomputed?.reel ?? null };
+  }
+
+  const writeOps: BatchOp[] = [];
+  for (const op of opsToCommit) {
+    writeOps.push({
+      type: 'set',
+      ref: wsSubDoc(ctx.workspaceId, 'operations', op.id),
+      data: op as unknown as Record<string, unknown>,
+    });
+  }
+  for (const sc of scToCommit) {
+    writeOps.push({
+      type: 'set',
+      ref: wsSubDoc(ctx.workspaceId, 'slipCuts', sc.id),
+      data: sc as unknown as Record<string, unknown>,
+    });
+  }
+  for (const p of presetsToCommit) {
+    writeOps.push({
+      type: 'set',
+      ref: wsSubDoc(ctx.workspaceId, 'bhaPresets', p.id),
+      data: p as unknown as Record<string, unknown>,
+    });
+  }
+  writeOps.push({
+    type: 'set',
+    ref: wsSubDoc(ctx.workspaceId, 'stagedBatches', committedBatch.id),
+    data: committedBatch as unknown as Record<string, unknown>,
+  });
+  writeOps.push({
+    type: 'set',
+    ref: wsSubDoc(ctx.workspaceId, 'agentAudit', audit.id),
+    data: audit as unknown as Record<string, unknown>,
+  });
+
+  await commitChunkedBatch(writeOps);
+  const recomputed = await recomputeAndPersistReel(ctx, batch.reelId);
+  return { audit, reel: recomputed?.reel ?? null };
+}
+
+export async function rollbackAgentBatch(
+  ctx: SyncContext,
+  audit: AgentAuditEntry,
+  reelId?: string,
+): Promise<void> {
+  if (audit.status === 'rolled_back') return;
+  const now = new Date().toISOString();
+  const uid = isLocalMode(ctx) ? LOCAL_GUEST_UID : ctx.user?.uid || audit.actorUid;
+
+  if (isLocalMode(ctx)) {
+    for (const snap of audit.previousSnapshots) {
+      const parts = snap.path.split('/');
+      const colName = parts[2];
+      const docId = parts[3];
+      if (!colName || !docId) continue;
+      if (colName === 'operations') {
+        if (snap.existedBefore && snap.previousData) {
+          await localStore.putOperation(snap.previousData as unknown as OperationEntry);
+        } else {
+          await localStore.deleteOperation(docId);
+        }
+      } else if (colName === 'slipCuts') {
+        if (snap.existedBefore && snap.previousData) {
+          await localStore.putSlipCut(snap.previousData as unknown as SlipCutEvent);
+        } else {
+          await localStore.deleteSlipCut(docId);
+        }
+      } else if (colName === 'bhaPresets') {
+        if (snap.existedBefore && snap.previousData) {
+          await localStore.putBhaPreset(snap.previousData as unknown as BhaPreset);
+        } else {
+          await localStore.deleteBhaPreset(docId);
+        }
+      }
+    }
+
+    const staged = await localStore.getStagedBatch(audit.batchId);
+    if (staged) {
+      await localStore.putStagedBatch({ ...staged, status: 'rolled_back', updatedAt: now });
+      if (!reelId) reelId = staged.reelId;
+    }
+    await localStore.putAgentAudit({
+      ...audit,
+      status: 'rolled_back',
+      rolledBackAt: now,
+      rolledBackByUid: uid,
+    });
+    if (reelId) {
+      await recomputeAndPersistReel(ctx, reelId);
+    } else {
+      const allReels = await localStore.getReels(ctx.workspaceId);
+      for (const rl of allReels) {
+        await recomputeAndPersistReel(ctx, rl.id);
+      }
+    }
+    notifyLocalStoreChanged();
+    return;
+  }
+
+  const ops: BatchOp[] = [];
+  for (const snap of audit.previousSnapshots) {
+    const parts = snap.path.split('/');
+    const colName = parts[2];
+    const docId = parts[3];
+    if (!colName || !docId) continue;
+    const ref = doc(db, 'workspaces', ctx.workspaceId, colName, docId);
+    if (snap.existedBefore && snap.previousData) {
+      ops.push({ type: 'set', ref, data: snap.previousData });
+    } else {
+      ops.push({ type: 'delete', ref });
+    }
+  }
+
+  ops.push({
+    type: 'update',
+    ref: wsSubDoc(ctx.workspaceId, 'agentAudit', audit.id),
+    data: {
+      status: 'rolled_back',
+      rolledBackAt: now,
+      rolledBackByUid: uid,
+    },
+  });
+
+  try {
+    const stagedSnap = await getDoc(wsSubDoc(ctx.workspaceId, 'stagedBatches', audit.batchId));
+    if (stagedSnap.exists()) {
+      const sb = stagedSnap.data() as StagedBatch;
+      if (!reelId) reelId = sb.reelId;
+      ops.push({
+        type: 'set',
+        ref: stagedSnap.ref,
+        data: { ...sb, status: 'rolled_back', updatedAt: now },
+      });
+    }
+  } catch {
+    // ignore if no staged batch doc
+  }
+
+  await commitChunkedBatch(ops);
+  if (reelId) {
+    await recomputeAndPersistReel(ctx, reelId);
+  }
+}
+
+export async function saveAlertRule(
+  ctx: SyncContext,
+  ruleInput: Omit<AlertRule, 'id' | 'workspaceId' | 'createdByUid' | 'createdAt' | 'updatedAt'> & {
+    id?: string;
+    createdByUid?: string;
+    createdAt?: string;
+  },
+): Promise<AlertRule> {
+  const now = new Date().toISOString();
+  const uid = isLocalMode(ctx) ? LOCAL_GUEST_UID : ctx.user?.uid || ruleInput.createdByUid || LOCAL_GUEST_UID;
+  const rule: AlertRule = stripUndefined({
+    ...ruleInput,
+    id: (ruleInput.id || generateId('rule')).slice(0, 128),
+    workspaceId: ctx.workspaceId,
+    name: ruleInput.name.trim().slice(0, 160) || 'Rig Alert Rule',
+    cooldownMinutes: clampFinite(ruleInput.cooldownMinutes, 0, 100_000, 60),
+    createdByUid: ruleInput.createdByUid || uid,
+    createdAt: ensureIsoDateString(ruleInput.createdAt, now),
+    updatedAt: now,
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.putAlertRule(rule);
+    notifyLocalStoreChanged();
+    return rule;
+  }
+
+  await setDoc(wsSubDoc(ctx.workspaceId, 'alertRules', rule.id), rule);
+  return rule;
+}
+
+export async function deleteAlertRule(ctx: SyncContext, ruleId: string): Promise<void> {
+  if (isLocalMode(ctx)) {
+    await localStore.deleteAlertRule(ruleId);
+    notifyLocalStoreChanged();
+    return;
+  }
+  await commitChunkedBatch([
+    { type: 'delete', ref: wsSubDoc(ctx.workspaceId, 'alertRules', ruleId) },
+  ]);
+}
+
+export async function saveAlertEvent(
+  ctx: SyncContext,
+  alertInput: Omit<AlertEvent, 'id' | 'workspaceId'> & { id?: string },
+): Promise<AlertEvent> {
+  const alert: AlertEvent = stripUndefined({
+    ...alertInput,
+    id: (alertInput.id || generateId('alert')).slice(0, 128),
+    workspaceId: ctx.workspaceId,
+    title: alertInput.title.trim().slice(0, 200) || 'RigLine Alert',
+    message: alertInput.message.slice(0, 2000),
+    triggeredAt: ensureIsoDateString(alertInput.triggeredAt),
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.putAlert(alert);
+    notifyLocalStoreChanged();
+    return alert;
+  }
+
+  await setDoc(wsSubDoc(ctx.workspaceId, 'alerts', alert.id), alert);
+  return alert;
+}
+
+export async function deleteAlertEvent(ctx: SyncContext, alertId: string): Promise<void> {
+  if (isLocalMode(ctx)) {
+    await localStore.deleteAlert(alertId);
+    notifyLocalStoreChanged();
+    return;
+  }
+  await commitChunkedBatch([
+    { type: 'delete', ref: wsSubDoc(ctx.workspaceId, 'alerts', alertId) },
+  ]);
+}
+
+export async function saveWebhookConfig(
+  ctx: SyncContext,
+  config: WebhookConfig,
+): Promise<WebhookConfig> {
+  const now = new Date().toISOString();
+  const clean: WebhookConfig = stripUndefined({
+    enabled: Boolean(config.enabled),
+    targets: (config.targets ?? []).slice(0, 20),
+    updatedAt: now,
+    updatedByUid: isLocalMode(ctx) ? LOCAL_GUEST_UID : ctx.user?.uid,
+  });
+
+  if (isLocalMode(ctx)) {
+    await localStore.saveWebhookConfig(ctx.workspaceId, clean);
+    notifyLocalStoreChanged();
+    return clean;
+  }
+
+  await setDoc(wsSubDoc(ctx.workspaceId, 'integrations', 'webhooks'), clean);
+  return clean;
 }
