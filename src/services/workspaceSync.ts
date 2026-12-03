@@ -20,6 +20,7 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -866,6 +867,54 @@ export async function leaveWorkspace(workspace: Workspace, userUid: string): Pro
     [`members.${userUid}`]: deleteField(),
     updatedAt: new Date().toISOString(),
   });
+}
+
+/**
+ * Permanently deletes a Cloud Workspace and all its subcollections and invites.
+ * Only the workspace owner (`ownerUid == userUid`) is permitted to perform this action.
+ * Deletes all child documents FIRST so Firestore RBAC (`isWorkspaceAdmin`) remains valid
+ * throughout the cleanup, then deletes the workspace document last.
+ */
+export async function deleteCloudWorkspace(workspace: Workspace, userUid: string): Promise<void> {
+  if (workspace.ownerUid !== userUid) {
+    throw new Error('Only the workspace owner can delete this workspace.');
+  }
+
+  const subcollections: WorkspaceSubcollectionName[] = [
+    'rigs',
+    'reels',
+    'bhaPresets',
+    'operations',
+    'slipCuts',
+    'stagedBatches',
+    'agentAudit',
+    'alertRules',
+    'alerts',
+    'integrations',
+  ];
+
+  const [subSnaps, invitesSnap] = await Promise.all([
+    Promise.all(subcollections.map((sub) => getDocs(wsSubCol(workspace.id, sub)).catch(() => null))),
+    getDocs(query(collection(db, 'workspaceInvites'), where('workspaceId', '==', workspace.id))).catch(
+      () => null,
+    ),
+  ]);
+
+  const childDeletes: BatchOp[] = [];
+  for (const snap of subSnaps) {
+    if (!snap) continue;
+    for (const d of snap.docs) {
+      childDeletes.push({ type: 'delete', ref: d.ref });
+    }
+  }
+  if (invitesSnap) {
+    for (const d of invitesSnap.docs) {
+      childDeletes.push({ type: 'delete', ref: d.ref });
+    }
+  }
+
+  await commitChunkedBatch(childDeletes);
+  await deleteDoc(wsDocRef(workspace.id));
 }
 
 // ─── Automatic Reel Recomputation Engine (Rules-Compliant for Admin & Editor) ─

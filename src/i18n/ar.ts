@@ -352,6 +352,14 @@ export const ar: Record<TranslationKey, string> = {
   'team.removeMemberConfirm': 'هل تريد إزالة {{name}} من مساحة العمل هذه؟',
   'team.leaveWorkspace': 'مغادرة مساحة العمل',
   'team.leaveWorkspaceConfirm': 'هل تريد مغادرة "{{name}}"؟ ستحتاج إلى رمز دعوة جديد للانضمام مجدداً.',
+  'team.deleteWorkspace': 'حذف مساحة العمل',
+  'team.deleteWorkspaceDesc':
+    'حذف مساحة العمل هذه نهائياً مع جميع الحفارات والبكرات والعمليات وسجلات السحب والقص والمنبّهات والدعوات.',
+  'team.deleteWorkspaceConfirmTitle': 'حذف مساحة العمل نهائياً',
+  'team.deleteWorkspaceConfirmPrompt':
+    'لا يمكن التراجع عن هذا الإجراء. اكتب "{{name}}" أدناه لتأكيد الحذف النهائي.',
+  'team.deleteWorkspaceTypeHint': 'اكتب اسم مساحة العمل للتأكيد',
+  'team.workspaceDeleted': 'تم حذف مساحة العمل نهائياً.',
   'team.guestBannerTitle': 'تعمل حالياً في الوضع المحلي (بدون تسجيل دخول)',
   'team.guestBannerDesc':
     'جميع بياناتك محفوظة بأمان على هذا الجهاز. سجّل الدخول في أي وقت للمزامنة بين Windows وAndroid والعمل الجماعي مع طاقم الحفارة.',

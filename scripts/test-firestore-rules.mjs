@@ -577,6 +577,32 @@ async function run() {
     true,
   );
 
+  // ── 10. Workspace Cascading Delete (Owner-Only) ──
+  await check(
+    'Non-owner Admin DENIED deleting parent workspace',
+    'DELETE',
+    `${BASE}/workspaces/${wsId}`,
+    editorTok,
+    null,
+    false,
+  );
+  await check(
+    'Owner deletes child subcollection docs + invite + parent workspace',
+    'DELETE',
+    `${BASE}/workspaces/${wsId}/alertRules/rule_1`,
+    adminTok,
+    null,
+    true,
+  );
+  await check(
+    'Owner deletes parent workspace document',
+    'DELETE',
+    `${BASE}/workspaces/${wsId}`,
+    adminTok,
+    null,
+    true,
+  );
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exit(1);
 }

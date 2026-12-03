@@ -44,10 +44,10 @@ if (keystorePropertiesFile.exists()) {
 
 def resolvedVersionName = (project.findProperty('versionName')
     ?: project.findProperty('appVersionName')
-    ?: '2.0.0').toString()
+    ?: '2.0.1').toString()
 def resolvedVersionCode = (project.findProperty('versionCode')
     ?: project.findProperty('appVersionCode')
-    ?: '20000').toString().toInteger()
+    ?: '20001').toString().toInteger()
 
 android {
     namespace = "com.riglinepro.app"

@@ -23,6 +23,7 @@ import {
   LOCAL_GUEST_WORKSPACE_ID,
   createCloudWorkspace,
   createWorkspaceInvite,
+  deleteCloudWorkspace,
   isValidRasterLogoDataUrl,
   joinWorkspaceByInviteCode,
   leaveWorkspace,
@@ -156,6 +157,9 @@ export const TeamWorkspacePage: React.FC = () => {
   const [memberToRemove, setMemberToRemove] = useState<WorkspaceMember | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [busyMemberAction, setBusyMemberAction] = useState(false);
+  const [deleteWsModalOpen, setDeleteWsModalOpen] = useState(false);
+  const [deleteWsConfirmInput, setDeleteWsConfirmInput] = useState('');
+  const [deletingWorkspace, setDeletingWorkspace] = useState(false);
 
   useEffect(() => {
     setBrandWsName(workspace?.name ?? '');
@@ -926,6 +930,25 @@ export const TeamWorkspacePage: React.FC = () => {
                     {savingBrand ? '...' : t('common.save')}
                   </button>
                 )}
+
+                {mode === 'cloud' && workspace.ownerUid === authUser.uid && (
+                  <div className="mt-4 border-t border-red-500/20 pt-4">
+                    <p className="mb-2.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      {t('team.deleteWorkspaceDesc')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteWsConfirmInput('');
+                        setDeleteWsModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-extrabold text-red-600 transition hover:bg-red-500/20 dark:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t('team.deleteWorkspace')}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Members & Invites (Cloud Mode) */}
@@ -1158,6 +1181,81 @@ export const TeamWorkspacePage: React.FC = () => {
         }}
         onCancel={() => setConfirmLeaveOpen(false)}
       />
+
+      {deleteWsModalOpen && workspace && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
+            onClick={() => !deletingWorkspace && setDeleteWsModalOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-red-500/40 bg-white p-6 shadow-2xl dark:bg-[#0F172A]">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-500">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {t('team.deleteWorkspaceConfirmTitle')}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  {t('team.deleteWorkspaceConfirmPrompt', { name: workspace.name })}
+                </p>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={deleteWsConfirmInput}
+              onChange={(e) => setDeleteWsConfirmInput(e.target.value)}
+              placeholder={t('team.deleteWorkspaceTypeHint')}
+              disabled={deletingWorkspace}
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-red-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={deletingWorkspace}
+                onClick={() => setDeleteWsModalOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  deletingWorkspace ||
+                  deleteWsConfirmInput.trim() !== workspace.name.trim()
+                }
+                onClick={async () => {
+                  if (!authUser) return;
+                  setDeletingWorkspace(true);
+                  try {
+                    const nextWs = cloudWorkspaces.find((w) => w.id !== workspace.id);
+                    await deleteCloudWorkspace(workspace, authUser.uid);
+                    if (nextWs) {
+                      switchWorkspace(nextWs.id, 'cloud');
+                    } else {
+                      switchWorkspace(LOCAL_GUEST_WORKSPACE_ID, 'local');
+                    }
+                    setDeleteWsModalOpen(false);
+                    setDeleteWsConfirmInput('');
+                    notify(t('team.workspaceDeleted'), 'info');
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : String(err), 'error');
+                  } finally {
+                    setDeletingWorkspace(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingWorkspace ? '...' : t('team.deleteWorkspace')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

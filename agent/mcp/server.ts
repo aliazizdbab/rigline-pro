@@ -95,7 +95,7 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
   const client = injectedClient ?? new RigLineClient();
   const server = new McpServer({
     name: 'rigline-pro',
-    version: '2.0.0',
+    version: '2.0.1',
   });
 
   // ── 1. Context & Connection ────────────────────────────────────────────────
@@ -1287,7 +1287,7 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
               alertRules: snap.alertRules,
               alerts: snap.alerts,
             },
-            '2.0.0',
+            '2.0.1',
           );
           fs.writeFileSync(filePath, jsonText, 'utf8');
           return jsonResult({ ok: true, filePath, bytes: Buffer.byteLength(jsonText, 'utf8') });

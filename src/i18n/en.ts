@@ -348,6 +348,14 @@ export const en = {
   'team.removeMemberConfirm': 'Remove {{name}} from this workspace?',
   'team.leaveWorkspace': 'Leave Workspace',
   'team.leaveWorkspaceConfirm': 'Leave "{{name}}"? You will need a new invite code to rejoin.',
+  'team.deleteWorkspace': 'Delete Workspace',
+  'team.deleteWorkspaceDesc':
+    'Permanently delete this workspace and all its rigs, reels, operations, slip/cut logs, alerts, and invites.',
+  'team.deleteWorkspaceConfirmTitle': 'Delete Workspace Permanently',
+  'team.deleteWorkspaceConfirmPrompt':
+    'This action cannot be undone. Type "{{name}}" below to confirm permanent deletion.',
+  'team.deleteWorkspaceTypeHint': 'Type workspace name to confirm',
+  'team.workspaceDeleted': 'Workspace deleted permanently.',
   'team.guestBannerTitle': 'Working in Offline Guest Mode',
   'team.guestBannerDesc':
     'All your data is safely stored locally on this device. Sign in anytime to sync across Windows & Android and collaborate with your rig crew.',

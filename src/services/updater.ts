@@ -17,7 +17,7 @@ import type { UpdateInfo } from '../types/domain';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.0.1';
 export const GITHUB_OWNER = 'aliazizdbab';
 export const GITHUB_REPO = 'rigline-pro';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
