@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, safeStorage } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1007,6 +1007,106 @@ function registerIpcHandlers() {
       }
     }
     return { ok: true };
+  });
+
+  // ── Local Encrypted Secret Store (API Keys never leave the device) ──
+  const secretsFilePath = () => path.join(app.getPath('userData'), 'rigline-secrets.json');
+  const readSecretsMap = () => {
+    try {
+      if (!fs.existsSync(secretsFilePath())) return {};
+      return JSON.parse(fs.readFileSync(secretsFilePath(), 'utf8')) || {};
+    } catch {
+      return {};
+    }
+  };
+  const writeSecretsMap = (map) => {
+    fs.writeFileSync(secretsFilePath(), JSON.stringify(map, null, 2), 'utf8');
+  };
+
+  ipcMain.handle('rigline:secret-store', (_event, payload) => {
+    try {
+      const action = payload && payload.action;
+      const key = String((payload && payload.key) || '').trim();
+      if (!key) return { ok: false, error: 'Secret key is required.' };
+      const map = readSecretsMap();
+
+      if (action === 'get') {
+        const entry = map[key];
+        if (!entry) return { ok: true, value: null };
+        if (entry.encrypted && safeStorage && safeStorage.isEncryptionAvailable()) {
+          return {
+            ok: true,
+            value: safeStorage.decryptString(Buffer.from(entry.data, 'base64')),
+          };
+        }
+        return { ok: true, value: Buffer.from(entry.data, 'base64').toString('utf8') };
+      }
+
+      if (action === 'set') {
+        const val = String((payload && payload.value) || '');
+        if (!val) {
+          delete map[key];
+          writeSecretsMap(map);
+          return { ok: true };
+        }
+        if (safeStorage && safeStorage.isEncryptionAvailable()) {
+          map[key] = {
+            encrypted: true,
+            data: safeStorage.encryptString(val).toString('base64'),
+          };
+        } else {
+          map[key] = {
+            encrypted: false,
+            data: Buffer.from(val, 'utf8').toString('base64'),
+          };
+        }
+        writeSecretsMap(map);
+        return { ok: true };
+      }
+
+      if (action === 'delete') {
+        delete map[key];
+        writeSecretsMap(map);
+        return { ok: true };
+      }
+
+      return { ok: false, error: 'Unknown secret-store action.' };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  // ── AI / Ollama HTTP Proxy (bypasses browser CORS cleanly) ──
+  ipcMain.handle('rigline:ai-proxy-request', async (_event, req) => {
+    try {
+      const rawUrl = String((req && req.url) || '').trim();
+      const parsed = new URL(rawUrl);
+      const isHttps = parsed.protocol === 'https:';
+      const isLocalHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+      if (!isHttps && !isLocalHttp) {
+        return { ok: false, status: 0, error: 'Only HTTPS or localhost HTTP endpoints are allowed.' };
+      }
+
+      const controller = new AbortController();
+      const timeoutMs = Math.min(120_000, Math.max(5_000, Number(req.timeoutMs) || 60_000));
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await fetch(rawUrl, {
+          method: req.method || 'POST',
+          headers: req.headers || {},
+          body: req.body !== undefined ? req.body : undefined,
+          signal: controller.signal,
+        });
+        const text = await resp.text();
+        return { ok: resp.ok, status: resp.status, body: text };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      return { ok: false, status: 0, error: err && err.message ? err.message : String(err) };
+    }
   });
 }
 

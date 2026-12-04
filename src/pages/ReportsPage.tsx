@@ -49,6 +49,7 @@ export const ReportsPage: React.FC = () => {
   const [includeCharts, setIncludeCharts] = useState(true);
   const [includeOperations, setIncludeOperations] = useState(true);
   const [includeSlipCuts, setIncludeSlipCuts] = useState(true);
+  const [includeComplianceAudit, setIncludeComplianceAudit] = useState(true);
   const [includeSignatures, setIncludeSignatures] = useState(true);
 
   // Sign-off personnel reference names
@@ -138,6 +139,7 @@ export const ReportsPage: React.FC = () => {
         includeCharts,
         includeOperations,
         includeSlipCuts,
+        includeComplianceAudit,
         includeSignatures,
         signatures: {
           driller: sigDriller.trim() || undefined,
@@ -406,6 +408,11 @@ export const ReportsPage: React.FC = () => {
                   checked: includeSlipCuts,
                   set: setIncludeSlipCuts,
                   label: t('reports.includeSlipCuts'),
+                },
+                {
+                  checked: includeComplianceAudit,
+                  set: setIncludeComplianceAudit,
+                  label: t('reports.includeComplianceAudit'),
                 },
                 {
                   checked: includeSignatures,

@@ -34,6 +34,8 @@ interface NavItem {
     | 'nav.operations'
     | 'nav.rigsReels'
     | 'nav.reports'
+    | 'nav.fleet'
+    | 'nav.smartImport'
     | 'nav.alerts'
     | 'nav.team'
     | 'nav.settings';
@@ -46,6 +48,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'logbook', labelKey: 'nav.operations', icon: ClipboardList },
   { id: 'rigsReels', labelKey: 'nav.rigsReels', icon: Sliders },
   { id: 'reports', labelKey: 'nav.reports', icon: FileText },
+  { id: 'fleet', labelKey: 'nav.fleet', icon: Layers },
+  { id: 'smartImport', labelKey: 'nav.smartImport', icon: Sparkles },
   { id: 'alerts', labelKey: 'nav.alerts', icon: Bell },
   { id: 'team', labelKey: 'nav.team', icon: Users },
   { id: 'settings', labelKey: 'nav.settings', icon: Settings },

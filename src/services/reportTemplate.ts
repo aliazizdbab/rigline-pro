@@ -8,6 +8,7 @@
 
 import * as XLSX from 'xlsx';
 import {
+  auditReelLogbook,
   checkCutLengthDrumLap,
   formatDiameter,
   formatLength,
@@ -61,6 +62,7 @@ export interface OfficialReportParams {
   includeCharts?: boolean;
   includeOperations?: boolean;
   includeSlipCuts?: boolean;
+  includeComplianceAudit?: boolean;
   includeSignatures?: boolean;
   signatures?: ReportSignatures;
   orientation?: 'portrait' | 'landscape';
@@ -399,6 +401,35 @@ export function buildExcelWorkbookBase64(params: OfficialReportParams): {
   XLSX.utils.book_append_sheet(wb, makeSheet(scRows, rtl), sheetNames[2]);
   XLSX.utils.book_append_sheet(wb, makeSheet(specRows, rtl), sheetNames[3]);
 
+  if (params.includeComplianceAudit === true) {
+    const audit = auditReelLogbook({ rig, reel, operations: ops, slipCuts });
+    const compSheetName = t(language, 'reports.sheetCompliance');
+    const compRows: Array<Array<string | number>> = [
+      [t(language, 'reports.complianceSection'), ''],
+      [t(language, 'audit.complianceScore'), `${audit.summary.complianceScorePct}%`],
+      [t(language, 'audit.lateEvents'), `${audit.summary.lateSlipCuts} / ${audit.summary.totalSlipCuts}`],
+      [t(language, 'audit.calcDiscrepancies'), audit.summary.calculationDiscrepancies],
+      [t(language, 'audit.netDiscrepancy'), round(fromCanonical(audit.summary.netTonMileDiscrepancy, 'tonMiles', unitSystem), 2)],
+      [],
+      [
+        t(language, 'common.dateTime'),
+        t(language, 'common.tour'),
+        t(language, 'operations.loggedBy'),
+        t(language, 'audit.status'),
+        t(language, 'audit.findingsTitle'),
+      ],
+      ...audit.summary.findings.map((f) => [
+        formatTimestamp(f.timestamp, language),
+        getTourLabel(language, f.tour),
+        f.actorName,
+        f.severity.toUpperCase(),
+        language === 'ar' ? f.messageAr : f.messageEn,
+      ]),
+    ];
+    sheetNames.push(compSheetName);
+    XLSX.utils.book_append_sheet(wb, makeSheet(compRows, rtl), compSheetName);
+  }
+
   const base64Data = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) as string;
   const fileName = `${buildReportFileBaseName(rig, reel)}.xlsx`;
 
@@ -585,10 +616,14 @@ export function buildOfficialReportPagesHtml(params: OfficialReportParams): stri
   const includeCharts = params.includeCharts !== false;
   const includeOperations = params.includeOperations !== false;
   const includeSlipCuts = params.includeSlipCuts !== false;
+  const includeComplianceAudit = params.includeComplianceAudit === true;
   const includeSignatures = params.includeSignatures !== false;
 
   const ops = filterAndSortByDate(params.operations, reel.id, params.dateFrom, params.dateTo);
   const slipCuts = filterAndSortByDate(params.slipCuts, reel.id, params.dateFrom, params.dateTo);
+  const auditResult = includeComplianceAudit
+    ? auditReelLogbook({ rig, reel, operations: ops, slipCuts })
+    : null;
   const status = getSlipCutStatus(reel, rig.stringUpLengthFt);
   const ropeSpec = getWireRopeSpec(reel.ropeDiameterIn);
   const drumLap = checkCutLengthDrumLap({
@@ -822,6 +857,62 @@ export function buildOfficialReportPagesHtml(params: OfficialReportParams): stri
         </table>
       `);
     });
+  }
+
+  if (includeComplianceAudit && auditResult) {
+    const findingsRowsHtml =
+      auditResult.summary.findings.length === 0
+        ? `<tr><td colspan="5" style="padding:12px; text-align:center; color:#059669;">${escapeHtml(t(language, 'audit.noFindings'))}</td></tr>`
+        : auditResult.summary.findings
+            .slice(0, 24)
+            .map(
+              (f, idx) => `
+          <tr style="background:${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'}; border-bottom:1px solid #E2E8F0;">
+            <td style="padding:5px 4px; white-space:nowrap;">${escapeHtml(formatTimestamp(f.timestamp, language))}</td>
+            <td style="padding:5px 4px;">${escapeHtml(getTourLabel(language, f.tour))}</td>
+            <td style="padding:5px 4px; font-weight:600;">${escapeHtml(f.actorName)}</td>
+            <td style="padding:5px 4px; font-weight:700; color:${f.severity === 'error' ? '#DC2626' : '#B45309'};">${escapeHtml(f.severity.toUpperCase())}</td>
+            <td style="padding:5px 4px;">${escapeHtml(language === 'ar' ? f.messageAr : f.messageEn)}</td>
+          </tr>`,
+            )
+            .join('');
+
+    rawBodies.push(`
+      ${miniHeaderHtml}
+      <div style="font-size:12px; font-weight:800; color:#0F172A; margin-bottom:8px;">
+        ${escapeHtml(t(language, 'reports.complianceSection'))}
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:12px;">
+        <div style="border:1px solid #CBD5E1; border-radius:6px; padding:8px; background:#F8FAFC;">
+          <div style="font-size:8.5px; color:#64748B;">${escapeHtml(t(language, 'audit.complianceScore'))}</div>
+          <div style="font-size:14px; font-weight:800; color:#0F172A;">${auditResult.summary.complianceScorePct}%</div>
+        </div>
+        <div style="border:1px solid #CBD5E1; border-radius:6px; padding:8px; background:#F8FAFC;">
+          <div style="font-size:8.5px; color:#64748B;">${escapeHtml(t(language, 'audit.lateEvents'))}</div>
+          <div style="font-size:14px; font-weight:800; color:#DC2626;">${auditResult.summary.lateSlipCuts} / ${auditResult.summary.totalSlipCuts}</div>
+        </div>
+        <div style="border:1px solid #CBD5E1; border-radius:6px; padding:8px; background:#F8FAFC;">
+          <div style="font-size:8.5px; color:#64748B;">${escapeHtml(t(language, 'audit.calcDiscrepancies'))}</div>
+          <div style="font-size:14px; font-weight:800; color:#B45309;">${auditResult.summary.calculationDiscrepancies}</div>
+        </div>
+        <div style="border:1px solid #CBD5E1; border-radius:6px; padding:8px; background:#F8FAFC;">
+          <div style="font-size:8.5px; color:#64748B;">${escapeHtml(t(language, 'audit.netDiscrepancy'))}</div>
+          <div style="font-size:14px; font-weight:800; color:#0F172A;">${escapeHtml(formatTonMiles(auditResult.summary.netTonMileDiscrepancy, unitSystem))}</div>
+        </div>
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:9px;">
+        <thead>
+          <tr style="background:#0F172A; color:#FFFFFF;">
+            <th style="padding:6px 4px; text-align:${dir === 'rtl' ? 'right' : 'left'};">${escapeHtml(t(language, 'common.dateTime'))}</th>
+            <th style="padding:6px 4px; text-align:${dir === 'rtl' ? 'right' : 'left'};">${escapeHtml(t(language, 'common.tour'))}</th>
+            <th style="padding:6px 4px; text-align:${dir === 'rtl' ? 'right' : 'left'};">${escapeHtml(t(language, 'operations.loggedBy'))}</th>
+            <th style="padding:6px 4px; text-align:${dir === 'rtl' ? 'right' : 'left'};">${escapeHtml(t(language, 'audit.status'))}</th>
+            <th style="padding:6px 4px; text-align:${dir === 'rtl' ? 'right' : 'left'};">${escapeHtml(t(language, 'audit.findingsTitle'))}</th>
+          </tr>
+        </thead>
+        <tbody>${findingsRowsHtml}</tbody>
+      </table>
+    `);
   }
 
   if (includeSlipCuts || includeSignatures) {

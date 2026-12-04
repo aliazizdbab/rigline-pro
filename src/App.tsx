@@ -8,6 +8,8 @@ import { CalculatorPage } from './pages/CalculatorPage';
 import { LogbookPage } from './pages/LogbookPage';
 import { RigsReelsPage } from './pages/RigsReelsPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { FleetOverviewPage } from './pages/FleetOverviewPage';
+import { SmartImportPage } from './pages/SmartImportPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { TeamWorkspacePage } from './pages/TeamWorkspacePage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -84,6 +86,8 @@ const PageRouter: React.FC = () => {
       {activePage === 'logbook' && <LogbookPage />}
       {activePage === 'rigsReels' && <RigsReelsPage />}
       {activePage === 'reports' && <ReportsPage />}
+      {activePage === 'fleet' && <FleetOverviewPage />}
+      {activePage === 'smartImport' && <SmartImportPage />}
       {activePage === 'alerts' && <AlertsPage />}
       {activePage === 'team' && <TeamWorkspacePage />}
       {activePage === 'settings' && <SettingsPage />}

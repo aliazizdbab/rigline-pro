@@ -17,7 +17,7 @@ import type { UpdateInfo } from '../types/domain';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '3.0.0';
 export const GITHUB_OWNER = 'aliazizdbab';
 export const GITHUB_REPO = 'rigline-pro';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -86,6 +86,18 @@ export interface RiglineDesktopBridge {
   syncLocalMirror?: (snapshot: Record<string, unknown>) => Promise<void>;
   getPendingMirrorMutations?: () => Promise<Array<{ id: string; op: string; data: unknown }>>;
   ackMirrorMutations?: (ids: string[]) => Promise<void>;
+  secretStore?: (payload: {
+    action: 'get' | 'set' | 'delete';
+    key: string;
+    value?: string;
+  }) => Promise<{ ok: boolean; value?: string | null; error?: string }>;
+  aiProxyRequest?: (req: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }) => Promise<{ ok: boolean; status: number; body?: string; error?: string }>;
 }
 
 export interface AndroidDownloadProgressEvent {

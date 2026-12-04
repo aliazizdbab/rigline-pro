@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BarChart3,
   Calculator,
+  CalendarClock,
   CheckCircle2,
   Database,
   FileDown,
@@ -27,6 +28,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  analyzeReelForecastAndCompliance,
   formatLength,
   formatTonMiles,
   formatTonMilesPerLength,
@@ -106,6 +108,16 @@ export const DashboardPage: React.FC = () => {
       }))
       .sort((a, b) => b.value - a.value);
   }, [activeReelOperations, preferences.language, unitSystem]);
+
+  const forecast = useMemo(() => {
+    if (!activeRig || !activeReel) return null;
+    return analyzeReelForecastAndCompliance({
+      rig: activeRig,
+      reel: activeReel,
+      operations: activeReelOperations,
+      slipCuts: activeReelSlipCuts,
+    });
+  }, [activeRig, activeReel, activeReelOperations, activeReelSlipCuts]);
 
   const handleQuickPdfExport = async () => {
     if (!activeRig || !activeReel) return;
@@ -512,6 +524,98 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Smart Forecast & Burn Rate Strip */}
+      {forecast && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-amber-500" />
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                {t('forecast.title')}
+              </h2>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {t('audit.complianceScore')}:{' '}
+                <strong
+                  className={
+                    forecast.complianceScorePct >= 85
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : forecast.complianceScorePct >= 65
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-red-600 dark:text-red-400'
+                  }
+                >
+                  {forecast.complianceScorePct}%
+                </strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActivePage('fleet')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 hover:underline dark:text-amber-400"
+              >
+                {t('nav.fleet')}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {forecast.activeBurnRateTmPerDay <= 0 ? (
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('forecast.noRate')}</div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {t('forecast.burnRate')}
+                </div>
+                <div className="font-mono-metric mt-1 text-base font-extrabold text-slate-900 dark:text-white">
+                  {formatTonMiles(forecast.activeBurnRateTmPerDay, unitSystem)} / d
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {t('forecast.nextSlip')}
+                </div>
+                <div className="font-mono-metric mt-1 text-base font-extrabold text-slate-900 dark:text-white">
+                  {forecast.forecastNextSlipDate ?? '—'}
+                </div>
+                {forecast.daysToNextSlip !== undefined && (
+                  <div className="text-[11px] text-slate-500">
+                    {t('forecast.daysLeft', { days: String(forecast.daysToNextSlip) })}
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {t('forecast.nextCut')}
+                </div>
+                <div className="font-mono-metric mt-1 text-base font-extrabold text-amber-600 dark:text-amber-400">
+                  {forecast.forecastNextCutDate ?? '—'}
+                </div>
+                {forecast.daysToNextCut !== undefined && (
+                  <div className="text-[11px] text-slate-500">
+                    {t('forecast.daysLeft', { days: String(forecast.daysToNextCut) })}
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {t('forecast.exhaustion')}
+                </div>
+                <div className="font-mono-metric mt-1 text-base font-extrabold text-sky-600 dark:text-sky-400">
+                  {forecast.forecastExhaustionDate ?? '—'}
+                </div>
+                {forecast.daysToExhaustion !== undefined && (
+                  <div className="text-[11px] text-slate-500">
+                    {t('forecast.daysLeft', { days: String(forecast.daysToExhaustion) })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Interactive Recharts Analytics */}
       <div className="grid gap-4 lg:grid-cols-12">

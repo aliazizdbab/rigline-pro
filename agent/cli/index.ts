@@ -93,7 +93,7 @@ export function buildCliProgram(): Command {
   program
     .name('rigline')
     .description('RigLine Pro CLI — API RP 9B Ton-Mile, Slip & Cut, DDR Ingestion, Reports & AI Control')
-    .version('2.1.0')
+    .version('3.0.0')
     .option('--json', 'Output structured JSON', false)
     .option('--mode <mode>', 'Connection mode: auto | cloud | local')
     .option('--workspace <id>', 'Override workspace ID')
@@ -693,7 +693,7 @@ export function buildCliProgram(): Command {
           alertRules: snap.alertRules,
           alerts: snap.alerts,
         },
-        '2.1.0',
+        '3.0.0',
       );
       fs.writeFileSync(outFile, text, 'utf8');
       output({ ok: true, filePath: outFile, bytes: Buffer.byteLength(text, 'utf8') }, getOpts().json);

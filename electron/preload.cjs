@@ -72,4 +72,10 @@ contextBridge.exposeInMainWorld('riglineDesktop', {
 
   /** @param {string[]} ids */
   ackMirrorMutations: (ids) => ipcRenderer.invoke('rigline:ack-mirror-mutations', ids),
+
+  /** @param {{ action: 'get' | 'set' | 'delete'; key: string; value?: string }} payload */
+  secretStore: (payload) => ipcRenderer.invoke('rigline:secret-store', payload),
+
+  /** @param {{ url: string; method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }} req */
+  aiProxyRequest: (req) => ipcRenderer.invoke('rigline:ai-proxy-request', req),
 });

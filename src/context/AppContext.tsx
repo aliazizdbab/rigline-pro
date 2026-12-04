@@ -77,6 +77,8 @@ export type PageId =
   | 'logbook'
   | 'rigsReels'
   | 'reports'
+  | 'fleet'
+  | 'smartImport'
   | 'alerts'
   | 'team'
   | 'settings';
