@@ -45,6 +45,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   companyName: '',
   companyLogoDataUrl: undefined,
   reportLanguage: 'en',
+  calculationMethod: 'api_rp_9b',
   agentSafetyMode: 'smart_safe',
   localBridgeEnabled: true,
 };

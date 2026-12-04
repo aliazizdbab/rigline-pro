@@ -23,6 +23,7 @@ rules_version = '2';
 //   - displayName: string (optional, 0..120 chars)
 //   - agentSafetyMode: string (optional, enum: 'smart_safe' | 'autopilot' | 'read_only')
 //   - localBridgeEnabled: bool (optional)
+//   - calculationMethod: string (optional, enum: 'api_rp_9b' | 'nwd')
 // Access: Strictly owner-only (PII protected).
 //
 // Collection: workspaces
@@ -104,6 +105,8 @@ rules_version = '2';
 //     buoyancyFactor (req, 0.01..1.5), drillPipeWeightLbFt (req, 0..500),
 //     buoyedPipeWeightLbFt (req, 0..500), travelingBlockWeightLbs (req, 0..2000000),
 //     excessBhaWeightLbs (req, -1000000..5000000), drillingFactor (opt, 2|3),
+//     calculationMethod (opt, 'api_rp_9b'|'nwd'), nwdDrillingSystem (opt, 'kelly'|'top_drive'),
+//     reamingCount (opt, 0..1000),
 //     bhaSections (opt, list<BhaSection>, max 25 items), cycleCount (opt, 0..1000000),
 //     strokeLengthFt (opt, 0..1000), hookLoadLbs (opt, 0..5000000),
 //     tonMiles (req, 0..10000000), cumulativeReelTonMiles (req, 0..100000000),
@@ -327,7 +330,7 @@ service cloud.firestore {
           'language', 'unitSystem', 'theme', 'autoCheckUpdates',
           'companyName', 'companyLogoDataUrl', 'reportLanguage',
           'activeWorkspaceId', 'email', 'displayName', 'updatedAt',
-          'agentSafetyMode', 'localBridgeEnabled'
+          'agentSafetyMode', 'localBridgeEnabled', 'calculationMethod'
         ]) &&
         data.keys().hasAll(['updatedAt']) &&
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
@@ -342,7 +345,8 @@ service cloud.firestore {
         (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254)) &&
         (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120)) &&
         (!('agentSafetyMode' in data) || data.agentSafetyMode == null || data.agentSafetyMode in ['smart_safe', 'autopilot', 'read_only']) &&
-        (!('localBridgeEnabled' in data) || data.localBridgeEnabled == null || data.localBridgeEnabled is bool);
+        (!('localBridgeEnabled' in data) || data.localBridgeEnabled == null || data.localBridgeEnabled is bool) &&
+        (!('calculationMethod' in data) || data.calculationMethod == null || data.calculationMethod in ['api_rp_9b', 'nwd']);
     }
 
     // 2. Workspace & Member Roster
@@ -662,6 +666,7 @@ service cloud.firestore {
           'depthFromFt', 'depthToFt', 'standLengthFt', 'mudWeightPpg',
           'buoyancyFactor', 'drillPipeWeightLbFt', 'buoyedPipeWeightLbFt',
           'travelingBlockWeightLbs', 'excessBhaWeightLbs', 'drillingFactor',
+          'calculationMethod', 'nwdDrillingSystem', 'reamingCount',
           'bhaSections', 'cycleCount', 'strokeLengthFt', 'hookLoadLbs',
           'tonMiles', 'cumulativeReelTonMiles',
           'tonMilesSinceLastSlipAfter', 'tonMilesSinceLastCutAfter',
@@ -701,6 +706,9 @@ service cloud.firestore {
         data.travelingBlockWeightLbs is number && data.travelingBlockWeightLbs >= 0 && data.travelingBlockWeightLbs <= 2000000 &&
         data.excessBhaWeightLbs is number && data.excessBhaWeightLbs >= -1000000 && data.excessBhaWeightLbs <= 5000000 &&
         (!('drillingFactor' in data) || data.drillingFactor == null || data.drillingFactor in [2, 3]) &&
+        (!('calculationMethod' in data) || data.calculationMethod == null || data.calculationMethod in ['api_rp_9b', 'nwd']) &&
+        (!('nwdDrillingSystem' in data) || data.nwdDrillingSystem == null || data.nwdDrillingSystem in ['kelly', 'top_drive']) &&
+        (!('reamingCount' in data) || data.reamingCount == null || (data.reamingCount is number && data.reamingCount >= 0 && data.reamingCount <= 1000)) &&
         (!('bhaSections' in data) || data.bhaSections == null || isValidBhaSections(data.bhaSections)) &&
         (!('cycleCount' in data) || data.cycleCount == null || (data.cycleCount is number && data.cycleCount >= 0 && data.cycleCount <= 1000000)) &&
         (!('strokeLengthFt' in data) || data.strokeLengthFt == null || (data.strokeLengthFt is number && data.strokeLengthFt >= 0 && data.strokeLengthFt <= 1000)) &&

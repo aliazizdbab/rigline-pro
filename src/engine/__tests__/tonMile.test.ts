@@ -39,6 +39,7 @@ import {
   formatTonMiles,
   formatTonMilesPerLength,
   // Ton-Mile Engine
+  NWD_STEEL_DENSITY_PPG,
   calcBuoyancyFactor,
   calcStringWeights,
   calcRoundTripTonMiles,
@@ -47,6 +48,8 @@ import {
   calcCasingTonMiles,
   calcShortTripTonMiles,
   calcCycleWorkTonMiles,
+  calcNwdSegmentedOneWayTonMiles,
+  calcNwdDrillingTonMiles,
   calculateOperationTonMiles,
 } from '../index';
 
@@ -518,6 +521,215 @@ describe('tonMile — Strict API RP 9B Calculation Engine', () => {
       });
       expect(manual.tonMiles).toBe(42.75);
       expect(manual.tonneKm).toBeCloseTo(42.75 * TONNE_KM_PER_TON_MILE, 5);
+    });
+  });
+
+  describe('NWD Calculation Method — Verified Against Company Excel Sheet', () => {
+    const hwdpBha = [
+      {
+        name: 'HWDP',
+        type: 'hwdp' as const,
+        lengthFt: 1364,
+        weightPerFtLbs: 25,
+      },
+    ];
+
+    it('uses 65.44 ppg steel density for NWD buoyancy factor', () => {
+      expect(NWD_STEEL_DENSITY_PPG).toBe(65.44);
+      expect(calcBuoyancyFactor(11.0, 'nwd')).toBeCloseTo(0.8319070904645477, 10);
+      expect(calcBuoyancyFactor(9.1, 'nwd')).toBeCloseTo(0.8609413202933985, 10);
+    });
+
+    it('matches NWD Tripping one-way and round trip (TD=9479, M=45000, MW=11, HWDP=1364@25, DP=15.5)', () => {
+      const oneWayDirect = calcNwdSegmentedOneWayTonMiles({
+        depthFt: 9479,
+        drillPipeWeightLbFt: 15.5,
+        mudWeightPpg: 11.0,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(oneWayDirect).toBeCloseTo(144.6247872035076, 6);
+
+      const oneWayUnified = calculateOperationTonMiles({
+        operationType: 'round_trip',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        isOneWay: true,
+        depthToFt: 9479,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 15.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(oneWayUnified.calculationMethod).toBe('nwd');
+      expect(oneWayUnified.buoyancyFactor).toBeCloseTo(0.8319070905, 6);
+      expect(oneWayUnified.tonMiles).toBeCloseTo(144.6247872035, 6);
+
+      const roundTripUnified = calculateOperationTonMiles({
+        operationType: 'round_trip',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        isOneWay: false,
+        depthToFt: 9479,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 15.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(roundTripUnified.tonMiles).toBeCloseTo(289.2495744070, 6);
+    });
+
+    it('matches NWD Kelly Drilling (8897 -> 9015 ft, with and without Reaming)', () => {
+      const kellyWith2Reams = calculateOperationTonMiles({
+        operationType: 'drilling',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        nwdDrillingSystem: 'kelly',
+        reamingCount: 2,
+        depthFromFt: 8897,
+        depthToFt: 9015,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 15.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(kellyWith2Reams.drillingTonMiles).toBeCloseTo(6.2440615359, 6);
+      expect(kellyWith2Reams.reamingTonMiles).toBeCloseTo(7.6549608357, 6);
+      expect(kellyWith2Reams.tonMiles).toBeCloseTo(13.8990223716, 6);
+
+      const kellyNoReam = calculateOperationTonMiles({
+        operationType: 'drilling',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        nwdDrillingSystem: 'kelly',
+        reamingCount: 0,
+        depthFromFt: 8897,
+        depthToFt: 9015,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 15.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(kellyNoReam.drillingTonMiles).toBeCloseTo(6.2440615359, 6);
+      expect(kellyNoReam.reamingTonMiles).toBe(0);
+      expect(kellyNoReam.tonMiles).toBeCloseTo(6.2440615359, 6);
+    });
+
+    it('matches NWD Top Drive Drilling (9479 -> 9546 ft, Reaming = 1)', () => {
+      const topDrive = calculateOperationTonMiles({
+        operationType: 'drilling',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        nwdDrillingSystem: 'top_drive',
+        reamingCount: 1,
+        depthFromFt: 9479,
+        depthToFt: 9546,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 15.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(topDrive.drillingTonMiles).toBeCloseTo(1.4176549868, 6);
+      expect(topDrive.reamingTonMiles).toBeCloseTo(2.2642872464, 6);
+      expect(topDrive.tonMiles).toBeCloseTo(3.6819422332, 6);
+    });
+
+    it('matches NWD Tapered 3-Section Casing (8400 ft)', () => {
+      const allThreeInBha = calculateOperationTonMiles({
+        operationType: 'casing',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        depthToFt: 8400,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 54.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: [
+          { name: 'Lower Casing', type: 'tool', lengthFt: 2306, weightPerFtLbs: 53.5 },
+          { name: 'Mid Casing', type: 'tool', lengthFt: 2894, weightPerFtLbs: 47.0 },
+          { name: 'Top Casing', type: 'tool', lengthFt: 3200, weightPerFtLbs: 54.5 },
+        ],
+      });
+      expect(allThreeInBha.tonMiles).toBeCloseTo(213.8017458835, 6);
+
+      const lowerMidInBhaTopAsPipe = calculateOperationTonMiles({
+        operationType: 'casing',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        depthToFt: 8400,
+        mudWeightPpg: 11.0,
+        drillPipeWeightLbFt: 54.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: [
+          { name: 'Lower Casing', type: 'tool', lengthFt: 2306, weightPerFtLbs: 53.5 },
+          { name: 'Mid Casing', type: 'tool', lengthFt: 2894, weightPerFtLbs: 47.0 },
+        ],
+      });
+      expect(lowerMidInBhaTopAsPipe.tonMiles).toBeCloseTo(213.8017458835, 6);
+    });
+
+    it('matches NWD Liner RIH (11810 ft) + POOH DP (8178 ft)', () => {
+      const linerRih = calculateOperationTonMiles({
+        operationType: 'round_trip',
+        inputMode: 'bha',
+        calculationMethod: 'nwd',
+        isOneWay: true,
+        depthToFt: 11810,
+        mudWeightPpg: 9.1,
+        drillPipeWeightLbFt: 19.5,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: [{ name: 'Liner', type: 'tool', lengthFt: 3632, weightPerFtLbs: 26.0 }],
+      });
+      expect(linerRih.tonMiles).toBeCloseTo(230.7591163534, 6);
+
+      const poohDp = calculateOperationTonMiles({
+        operationType: 'round_trip',
+        inputMode: 'quick',
+        calculationMethod: 'nwd',
+        isOneWay: true,
+        depthToFt: 8178,
+        mudWeightPpg: 9.1,
+        drillPipeWeightLbFt: 19.5,
+        travelingBlockWeightLbs: 45_000,
+        excessBhaWeightLbs: 0,
+      });
+      expect(poohDp.tonMiles).toBeCloseTo(122.8617389751, 6);
+      expect(linerRih.tonMiles + poohDp.tonMiles).toBeCloseTo(353.6208553284, 6);
+    });
+
+    it('matches NWD Jarring and handles NWD edge cases (D2 <= D1, shallow D < BHA)', () => {
+      const jarring = calculateOperationTonMiles({
+        operationType: 'jarring_fishing',
+        inputMode: 'cycles',
+        calculationMethod: 'nwd',
+        cycleCount: 120,
+        strokeLengthFt: 10,
+        hookLoadLbs: 300_000,
+      });
+      expect(jarring.tonMiles).toBeCloseTo(68.1818181818, 6);
+
+      const nonAdvancing = calcNwdDrillingTonMiles({
+        depthFromFt: 9000,
+        depthToFt: 9000,
+        drillPipeWeightLbFt: 15.5,
+        mudWeightPpg: 11.0,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      expect(nonAdvancing.tonMiles).toBe(0);
+      expect(nonAdvancing.warnings.length).toBeGreaterThan(0);
+
+      // Shallow depth < BHA length (1000 ft < 1364 ft HWDP): caps bottom-up cleanly
+      const shallowOneWay = calcNwdSegmentedOneWayTonMiles({
+        depthFt: 1000,
+        drillPipeWeightLbFt: 15.5,
+        mudWeightPpg: 11.0,
+        travelingBlockWeightLbs: 45_000,
+        bhaSections: hwdpBha,
+      });
+      const bf = calcBuoyancyFactor(11.0, 'nwd');
+      const expectedShallow =
+        (1000 * 25 * bf * 500 + 45_000 * 2000) / 10_560_000;
+      expect(shallowOneWay).toBeCloseTo(expectedShallow, 8);
     });
   });
 });

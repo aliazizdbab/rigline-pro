@@ -316,11 +316,21 @@ export const LogbookPage: React.FC = () => {
                               </span>
                             </td>
                             <td className="whitespace-nowrap px-3 py-3">
-                              <span
-                                className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold ${OP_BADGE_CLASSES[op.operationType]}`}
-                              >
-                                {getOperationTypeLabel(lang, op.operationType)}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold ${OP_BADGE_CLASSES[op.operationType]}`}
+                                >
+                                  {getOperationTypeLabel(lang, op.operationType)}
+                                </span>
+                                {op.calculationMethod === 'nwd' && (
+                                  <span className="inline-block rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                                    NWD
+                                    {op.operationType === 'drilling' && (op.reamingCount ?? 0) > 0
+                                      ? ` · Ream ×${op.reamingCount}`
+                                      : ''}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="font-mono-metric whitespace-nowrap px-3 py-3 text-slate-700 dark:text-slate-300">
                               {op.operationType === 'jarring_fishing'
@@ -384,11 +394,21 @@ export const LogbookPage: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="space-y-1">
-                          <span
-                            className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold ${OP_BADGE_CLASSES[op.operationType]}`}
-                          >
-                            {getOperationTypeLabel(lang, op.operationType)}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold ${OP_BADGE_CLASSES[op.operationType]}`}
+                            >
+                              {getOperationTypeLabel(lang, op.operationType)}
+                            </span>
+                            {op.calculationMethod === 'nwd' && (
+                              <span className="inline-block rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                                NWD
+                                {op.operationType === 'drilling' && (op.reamingCount ?? 0) > 0
+                                  ? ` · Ream ×${op.reamingCount}`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {formatTimestamp(op.timestamp, lang)} • {getTourLabel(lang, op.tour)}
                           </div>

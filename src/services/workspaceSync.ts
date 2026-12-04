@@ -345,6 +345,16 @@ function sanitizeOperationDoc(op: OperationEntry): OperationEntry {
     excessBhaWeightLbs: clampFinite(op.excessBhaWeightLbs, -1_000_000, 5_000_000, 0),
     drillingFactor:
       op.drillingFactor === 2 || op.drillingFactor === 3 ? op.drillingFactor : undefined,
+    calculationMethod:
+      op.calculationMethod === 'nwd' || op.calculationMethod === 'api_rp_9b'
+        ? op.calculationMethod
+        : undefined,
+    nwdDrillingSystem:
+      op.nwdDrillingSystem === 'kelly' || op.nwdDrillingSystem === 'top_drive'
+        ? op.nwdDrillingSystem
+        : undefined,
+    reamingCount:
+      op.reamingCount !== undefined ? clampFinite(op.reamingCount, 0, 1_000, 0) : undefined,
     bhaSections: sanitizeBhaSections(op.bhaSections),
     cycleCount:
       op.cycleCount !== undefined ? clampFinite(op.cycleCount, 0, 1_000_000, 0) : undefined,
@@ -590,6 +600,10 @@ export async function saveCloudUserPreferences(
     companyName: prefs.companyName !== undefined ? prefs.companyName.slice(0, 160) : undefined,
     companyLogoDataUrl: assertValidLogoDataUrl(prefs.companyLogoDataUrl),
     reportLanguage: prefs.reportLanguage,
+    calculationMethod:
+      prefs.calculationMethod === 'nwd' || prefs.calculationMethod === 'api_rp_9b'
+        ? prefs.calculationMethod
+        : undefined,
     agentSafetyMode: prefs.agentSafetyMode,
     localBridgeEnabled: prefs.localBridgeEnabled,
     activeWorkspaceId: activeWorkspaceId ? activeWorkspaceId.slice(0, 128) : undefined,

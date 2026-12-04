@@ -6,6 +6,7 @@ import {
   Check,
   Info,
   Layers,
+  Minus,
   Plus,
   Save,
   Trash2,
@@ -29,6 +30,8 @@ import { deleteBhaPreset, generateId, saveBhaPreset, saveOperation } from '../se
 import type {
   BhaSection,
   BhaSectionType,
+  CalculationMethod,
+  NwdDrillingSystem,
   OperationInputMode,
   OperationType,
   TourType,
@@ -77,10 +80,15 @@ export const CalculatorPage: React.FC = () => {
   const tmUnit = getUnitLabel('tonMiles', unitSystem);
 
   // Core operation parameters stored in canonical imperial numbers for lossless unit switching
+  const [calculationMethod, setCalculationMethod] = useState<CalculationMethod>(
+    () => preferences.calculationMethod ?? 'api_rp_9b',
+  );
   const [operationType, setOperationType] = useState<OperationType>('round_trip');
   const [inputMode, setInputMode] = useState<OperationInputMode>('bha');
   const [isOneWay, setIsOneWay] = useState<boolean>(false);
   const [drillingFactor, setDrillingFactor] = useState<2 | 3>(3);
+  const [nwdDrillingSystem, setNwdDrillingSystem] = useState<NwdDrillingSystem>('kelly');
+  const [reamingCount, setReamingCount] = useState<number>(0);
 
   const [depthFromFt, setDepthFromFt] = useState<number>(0);
   const [depthToFt, setDepthToFt] = useState<number>(10_000);
@@ -118,16 +126,26 @@ export const CalculatorPage: React.FC = () => {
 
   // Populate from Editing Operation OR Active Rig defaults
   useEffect(() => {
+    if (!editingOperation) {
+      setCalculationMethod(preferences.calculationMethod ?? 'api_rp_9b');
+    }
+  }, [preferences.calculationMethod, editingOperation]);
+
+  useEffect(() => {
     if (editingOperation) {
+      const editMethod: CalculationMethod = editingOperation.calculationMethod ?? 'api_rp_9b';
+      setCalculationMethod(editMethod);
       setOperationType(editingOperation.operationType);
       setInputMode(editingOperation.inputMode);
       setIsOneWay(Boolean(editingOperation.isOneWay));
       setDrillingFactor(editingOperation.drillingFactor === 2 ? 2 : 3);
+      setNwdDrillingSystem(editingOperation.nwdDrillingSystem === 'top_drive' ? 'top_drive' : 'kelly');
+      setReamingCount(editingOperation.reamingCount ?? 0);
       setDepthFromFt(editingOperation.depthFromFt);
       setDepthToFt(editingOperation.depthToFt);
       setStandLengthFt(editingOperation.standLengthFt);
       setMudWeightPpg(editingOperation.mudWeightPpg);
-      const autoBf = calcBuoyancyFactor(editingOperation.mudWeightPpg);
+      const autoBf = calcBuoyancyFactor(editingOperation.mudWeightPpg, editMethod);
       const isOverridden = Math.abs(autoBf - editingOperation.buoyancyFactor) > 0.002;
       setUseCustomBf(isOverridden);
       setCustomBf(editingOperation.buoyancyFactor);
@@ -245,13 +263,23 @@ export const CalculatorPage: React.FC = () => {
     setBhaSections((prev) => prev.filter((sec) => sec.id !== id));
   };
 
-  // Live API RP 9B Calculation
-  const autoBuoyancyFactor = useMemo(() => calcBuoyancyFactor(mudWeightPpg), [mudWeightPpg]);
+  // Live API RP 9B / NWD Calculation
+  const autoBuoyancyFactor = useMemo(
+    () => calcBuoyancyFactor(mudWeightPpg, calculationMethod),
+    [mudWeightPpg, calculationMethod],
+  );
 
   const calcResult = useMemo(() => {
     return calculateOperationTonMiles({
       operationType,
       inputMode,
+      calculationMethod,
+      nwdDrillingSystem:
+        calculationMethod === 'nwd' && operationType === 'drilling'
+          ? nwdDrillingSystem
+          : undefined,
+      reamingCount:
+        calculationMethod === 'nwd' && operationType === 'drilling' ? reamingCount : undefined,
       isOneWay: operationType === 'round_trip' || operationType === 'short_trip' ? isOneWay : false,
       depthFromFt:
         operationType === 'round_trip' || operationType === 'casing' ? 0 : depthFromFt,
@@ -270,6 +298,9 @@ export const CalculatorPage: React.FC = () => {
       manualTonMiles,
     });
   }, [
+    calculationMethod,
+    nwdDrillingSystem,
+    reamingCount,
     operationType,
     inputMode,
     isOneWay,
@@ -338,7 +369,17 @@ export const CalculatorPage: React.FC = () => {
         buoyedPipeWeightLbFt: calcResult.buoyedPipeWeightLbFt,
         travelingBlockWeightLbs,
         excessBhaWeightLbs: calcResult.excessBhaWeightLbs,
-        drillingFactor: operationType === 'drilling' ? drillingFactor : undefined,
+        drillingFactor:
+          operationType === 'drilling' && calculationMethod === 'api_rp_9b'
+            ? drillingFactor
+            : undefined,
+        calculationMethod,
+        nwdDrillingSystem:
+          operationType === 'drilling' && calculationMethod === 'nwd'
+            ? nwdDrillingSystem
+            : undefined,
+        reamingCount:
+          operationType === 'drilling' && calculationMethod === 'nwd' ? reamingCount : undefined,
         bhaSections: inputMode === 'bha' ? bhaSections : undefined,
         cycleCount: inputMode === 'cycles' ? cycleCount : undefined,
         strokeLengthFt: inputMode === 'cycles' ? strokeLengthFt : undefined,
@@ -405,6 +446,41 @@ export const CalculatorPage: React.FC = () => {
             {t('common.cancel')}
           </button>
         )}
+      </div>
+
+      {/* Calculation Method Switcher (API RP 9B vs NWD) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {t('operations.calculationMethod')}
+            </div>
+            {calculationMethod === 'nwd' && (
+              <p className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                {t('operations.method.nwdHint')}
+              </p>
+            )}
+          </div>
+          <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900">
+            {(['api_rp_9b', 'nwd'] as const).map((m) => {
+              const active = calculationMethod === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setCalculationMethod(m)}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                    active
+                      ? 'bg-white text-amber-700 shadow-xs dark:bg-amber-500 dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {m === 'nwd' ? t('operations.method.nwd') : t('operations.method.api_rp_9b')}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Operation Type Selector Pills */}
@@ -492,7 +568,7 @@ export const CalculatorPage: React.FC = () => {
                 </div>
               )}
 
-              {operationType === 'drilling' && (
+              {operationType === 'drilling' && calculationMethod === 'api_rp_9b' && (
                 <div className="mt-4">
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     {t('operations.drillingFactor')}
@@ -512,6 +588,67 @@ export const CalculatorPage: React.FC = () => {
                         {kd === 3 ? t('operations.drillingFactor3') : t('operations.drillingFactor2')}
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {operationType === 'drilling' && calculationMethod === 'nwd' && (
+                <div className="mt-4 space-y-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {t('operations.nwdDrillingSystem')}
+                    </label>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(['kelly', 'top_drive'] as const).map((sys) => (
+                        <button
+                          key={sys}
+                          type="button"
+                          onClick={() => setNwdDrillingSystem(sys)}
+                          className={`rounded-xl border px-3.5 py-2.5 text-start text-xs font-bold transition ${
+                            nwdDrillingSystem === sys
+                              ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
+                          }`}
+                        >
+                          {sys === 'kelly'
+                            ? t('operations.nwdDrillingSystem.kelly')
+                            : t('operations.nwdDrillingSystem.top_drive')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {t('operations.reamingCount')}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReamingCount((prev) => Math.max(0, prev - 1))}
+                        aria-label="Decrease reaming count"
+                        className="rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-slate-700 hover:border-amber-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <UnitNumberInput
+                        canonicalValue={reamingCount}
+                        unitSystem={unitSystem}
+                        decimals={1}
+                        min={0}
+                        step="1"
+                        onCanonicalChange={(v) => setReamingCount(Math.max(0, v))}
+                        className="font-mono-metric w-32 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-center text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setReamingCount((prev) => prev + 1)}
+                        aria-label="Increase reaming count"
+                        className="rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-slate-700 hover:border-amber-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -577,23 +714,25 @@ export const CalculatorPage: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {operationType === 'casing'
-                      ? t('operations.casingJointLength')
-                      : t('operations.standLength')}{' '}
-                    ({lenUnit})
-                  </label>
-                  <UnitNumberInput
-                    canonicalValue={standLengthFt}
-                    kind="length"
-                    unitSystem={unitSystem}
-                    decimals={1}
-                    min={0}
-                    onCanonicalChange={setStandLengthFt}
-                    className="font-mono-metric w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
+                {calculationMethod === 'api_rp_9b' && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {operationType === 'casing'
+                        ? t('operations.casingJointLength')
+                        : t('operations.standLength')}{' '}
+                      ({lenUnit})
+                    </label>
+                    <UnitNumberInput
+                      canonicalValue={standLengthFt}
+                      kind="length"
+                      unitSystem={unitSystem}
+                      decimals={1}
+                      min={0}
+                      onCanonicalChange={setStandLengthFt}
+                      className="font-mono-metric w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -955,7 +1094,9 @@ export const CalculatorPage: React.FC = () => {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <Info className="h-4 w-4 text-sky-500" />
-              {t('operations.formulaBreakdown')}
+              {calculationMethod === 'nwd'
+                ? t('operations.formulaBreakdownNwd')
+                : t('operations.formulaBreakdown')}
             </div>
             <div
               dir="ltr"
@@ -987,7 +1128,12 @@ export const CalculatorPage: React.FC = () => {
             <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-5 text-white dark:from-[#0B1120] dark:to-slate-900 dark:ring-1 dark:ring-amber-500/30">
               <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-amber-400">
                 <span>{t('operations.calculatedResult')}</span>
-                <Calculator className="h-4 w-4" />
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-md border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
+                    {calculationMethod === 'nwd' ? 'NWD' : 'API RP 9B'}
+                  </span>
+                  <Calculator className="h-4 w-4" />
+                </div>
               </div>
               <div className="font-mono-metric mt-2 text-4xl font-extrabold tracking-tight text-white">
                 {formatTonMiles(calcResult.tonMiles, unitSystem)}
@@ -1017,6 +1163,26 @@ export const CalculatorPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              {calculationMethod === 'nwd' &&
+                operationType === 'drilling' &&
+                calcResult.drillingTonMiles !== undefined && (
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-white/10 pt-2 text-[11px] text-slate-300">
+                    <div>
+                      <div className="text-slate-400">{t('operations.drillingWork')}</div>
+                      <div className="font-mono-metric font-bold text-white">
+                        {formatTonMiles(calcResult.drillingTonMiles, unitSystem)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400">
+                        {t('operations.reamingWork')} (×{reamingCount})
+                      </div>
+                      <div className="font-mono-metric font-bold text-amber-300">
+                        {formatTonMiles(calcResult.reamingTonMiles ?? 0, unitSystem)}
+                      </div>
+                    </div>
+                  </div>
+                )}
               {(calcResult.rtAtStart !== undefined || calcResult.rtAtEnd !== undefined) && (
                 <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 text-[11px] text-slate-300">
                   {calcResult.rtAtStart !== undefined && (

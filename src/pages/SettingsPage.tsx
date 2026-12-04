@@ -208,6 +208,34 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Default Ton-Mile Calculation Method */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t('settings.calculationMethod')}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['api_rp_9b', 'nwd'] as const).map((m) => {
+                const active = (preferences.calculationMethod ?? 'api_rp_9b') === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => void updatePreferences({ calculationMethod: m })}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                      active
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                    }`}
+                  >
+                    {m === 'nwd'
+                      ? t('operations.method.nwd')
+                      : t('operations.method.api_rp_9b')}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Theme */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">

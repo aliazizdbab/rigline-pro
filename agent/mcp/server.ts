@@ -95,7 +95,7 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
   const client = injectedClient ?? new RigLineClient();
   const server = new McpServer({
     name: 'rigline-pro',
-    version: '2.0.1',
+    version: '2.1.0',
   });
 
   // ── 1. Context & Connection ────────────────────────────────────────────────
@@ -434,6 +434,9 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
         travelingBlockWeight: z.number().nonnegative().default(48000),
         excessBhaWeight: z.number().default(0),
         drillingFactor: z.union([z.literal(2), z.literal(3)]).optional(),
+        calculationMethod: z.enum(['api_rp_9b', 'nwd']).optional(),
+        nwdDrillingSystem: z.enum(['kelly', 'top_drive']).optional(),
+        reamingCount: z.number().nonnegative().max(1000).optional(),
         bhaSections: z.array(
           z.object({
             id: z.string().optional(),
@@ -472,6 +475,9 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
           travelingBlockWeightLbs: toCanonical(args.travelingBlockWeight, 'weight', u),
           excessBhaWeightLbs: toCanonical(args.excessBhaWeight, 'weight', u),
           drillingFactor: args.drillingFactor,
+          calculationMethod: args.calculationMethod,
+          nwdDrillingSystem: args.nwdDrillingSystem,
+          reamingCount: args.reamingCount,
           bhaSections: args.bhaSections?.map((s, i) => ({
             id: s.id ?? `s_${i}`,
             name: s.name,
@@ -534,6 +540,9 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
         drillPipeWeight: z.number().nonnegative().default(19.5),
         excessBhaWeight: z.number().default(0),
         drillingFactor: z.union([z.literal(2), z.literal(3)]).optional(),
+        calculationMethod: z.enum(['api_rp_9b', 'nwd']).optional(),
+        nwdDrillingSystem: z.enum(['kelly', 'top_drive']).optional(),
+        reamingCount: z.number().nonnegative().max(1000).optional(),
         manualTonMiles: z.number().nonnegative().optional(),
         notes: z.string().optional(),
       },
@@ -557,6 +566,9 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
         const calc = calculateOperationTonMiles({
           operationType: args.operationType,
           inputMode: args.operationType === 'custom' ? 'manual' : 'quick',
+          calculationMethod: args.calculationMethod,
+          nwdDrillingSystem: args.nwdDrillingSystem,
+          reamingCount: args.reamingCount,
           isOneWay: args.isOneWay,
           depthFromFt,
           depthToFt,
@@ -569,6 +581,7 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
           manualTonMiles: args.manualTonMiles !== undefined ? toCanonical(args.manualTonMiles, 'tonMiles', u) : undefined,
         });
 
+        const methodUsed = args.calculationMethod ?? 'api_rp_9b';
         const op: OperationEntry = {
           id: generateAgentId('op'),
           workspaceId: snap.workspace.id,
@@ -584,12 +597,24 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
           depthToFt,
           standLengthFt,
           mudWeightPpg,
-          buoyancyFactor: calc.buoyancyFactor ?? calcBuoyancyFactor(mudWeightPpg),
+          buoyancyFactor: calc.buoyancyFactor ?? calcBuoyancyFactor(mudWeightPpg, methodUsed),
           drillPipeWeightLbFt: dpWt,
           buoyedPipeWeightLbFt: calc.buoyedPipeWeightLbFt,
           travelingBlockWeightLbs: rig.travelingBlockWeightLbs,
           excessBhaWeightLbs: calc.excessBhaWeightLbs,
-          drillingFactor: args.operationType === 'drilling' ? (args.drillingFactor ?? rig.defaultDrillingFactor) : undefined,
+          drillingFactor:
+            args.operationType === 'drilling' && methodUsed === 'api_rp_9b'
+              ? (args.drillingFactor ?? rig.defaultDrillingFactor)
+              : undefined,
+          calculationMethod: args.calculationMethod,
+          nwdDrillingSystem:
+            args.operationType === 'drilling' && methodUsed === 'nwd'
+              ? (args.nwdDrillingSystem ?? 'kelly')
+              : undefined,
+          reamingCount:
+            args.operationType === 'drilling' && methodUsed === 'nwd'
+              ? (args.reamingCount ?? 0)
+              : undefined,
           tonMiles: Number(calc.tonMiles.toFixed(4)),
           cumulativeReelTonMiles: 0,
           tonMilesSinceLastSlipAfter: 0,
@@ -1287,7 +1312,7 @@ export function createRigLineMcpServer(injectedClient?: RigLineClient): McpServe
               alertRules: snap.alertRules,
               alerts: snap.alerts,
             },
-            '2.0.1',
+            '2.1.0',
           );
           fs.writeFileSync(filePath, jsonText, 'utf8');
           return jsonResult({ ok: true, filePath, bytes: Buffer.byteLength(jsonText, 'utf8') });

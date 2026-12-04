@@ -93,7 +93,7 @@ export function buildCliProgram(): Command {
   program
     .name('rigline')
     .description('RigLine Pro CLI — API RP 9B Ton-Mile, Slip & Cut, DDR Ingestion, Reports & AI Control')
-    .version('2.0.1')
+    .version('2.1.0')
     .option('--json', 'Output structured JSON', false)
     .option('--mode <mode>', 'Connection mode: auto | cloud | local')
     .option('--workspace <id>', 'Override workspace ID')
@@ -216,13 +216,22 @@ export function buildCliProgram(): Command {
     .option('--block <n>', 'Traveling block weight', '48000')
     .option('--bha <n>', 'Excess BHA weight', '0')
     .option('--kd <n>', 'Drilling factor (2 or 3)', '3')
+    .option('--method <method>', 'Calculation method (api_rp_9b | nwd)', 'api_rp_9b')
+    .option('--drilling-system <sys>', 'NWD drilling system (kelly | top_drive)', 'kelly')
+    .option('--reaming <n>', 'Number of reaming passes (NWD drilling)', '0')
     .option('--one-way', 'One-way trip (0.5x)', false)
     .option('--units <uSys>', 'imperial | metric', 'imperial')
     .action((cmdOpts) => {
       const u = cmdOpts.units as UnitSystem;
+      const method = cmdOpts.method === 'nwd' ? 'nwd' : 'api_rp_9b';
+      const drillingSystem = cmdOpts.drillingSystem === 'top_drive' ? 'top_drive' : 'kelly';
+      const reamingCount = Math.max(0, Number(cmdOpts.reaming) || 0);
       const result = calculateOperationTonMiles({
         operationType: cmdOpts.type as OperationType,
         inputMode: cmdOpts.type === 'custom' ? 'manual' : 'quick',
+        calculationMethod: method,
+        nwdDrillingSystem: drillingSystem,
+        reamingCount,
         isOneWay: Boolean(cmdOpts.oneWay),
         depthFromFt: toCanonical(Number(cmdOpts.from), 'length', u),
         depthToFt: toCanonical(Number(cmdOpts.to), 'length', u),
@@ -246,6 +255,9 @@ export function buildCliProgram(): Command {
     .option('--mw <n>', 'Mud weight', '10.5')
     .option('--dp <n>', 'Drill pipe weight', '19.5')
     .option('--bha <n>', 'Excess BHA weight', '0')
+    .option('--method <method>', 'Calculation method (api_rp_9b | nwd)', 'api_rp_9b')
+    .option('--drilling-system <sys>', 'NWD drilling system (kelly | top_drive)', 'kelly')
+    .option('--reaming <n>', 'Number of reaming passes (NWD drilling)', '0')
     .option('--tour <tour>', 'day | night', 'day')
     .option('--units <uSys>', 'imperial | metric', 'imperial')
     .option('--notes <text>', 'Notes')
@@ -263,6 +275,9 @@ export function buildCliProgram(): Command {
       if (!reel) throw new Error('No reel found.');
       const actor = await client.getActorInfo();
       const u = cmdOpts.units as UnitSystem;
+      const method = cmdOpts.method === 'nwd' ? 'nwd' : 'api_rp_9b';
+      const drillingSystem = cmdOpts.drillingSystem === 'top_drive' ? 'top_drive' : 'kelly';
+      const reamingCount = Math.max(0, Number(cmdOpts.reaming) || 0);
 
       const depthFromFt = toCanonical(Number(cmdOpts.from), 'length', u);
       const depthToFt = toCanonical(Number(cmdOpts.to), 'length', u);
@@ -273,6 +288,9 @@ export function buildCliProgram(): Command {
       const calc = calculateOperationTonMiles({
         operationType: cmdOpts.type as OperationType,
         inputMode: 'quick',
+        calculationMethod: method,
+        nwdDrillingSystem: drillingSystem,
+        reamingCount,
         depthFromFt,
         depthToFt,
         standLengthFt: rig.defaultStandLengthFt,
@@ -297,11 +315,20 @@ export function buildCliProgram(): Command {
         depthToFt,
         standLengthFt: rig.defaultStandLengthFt,
         mudWeightPpg,
-        buoyancyFactor: calc.buoyancyFactor ?? calcBuoyancyFactor(mudWeightPpg),
+        buoyancyFactor: calc.buoyancyFactor ?? calcBuoyancyFactor(mudWeightPpg, method),
         drillPipeWeightLbFt: dpWt,
         buoyedPipeWeightLbFt: calc.buoyedPipeWeightLbFt,
         travelingBlockWeightLbs: rig.travelingBlockWeightLbs,
         excessBhaWeightLbs: calc.excessBhaWeightLbs,
+        drillingFactor:
+          cmdOpts.type === 'drilling' && method === 'api_rp_9b'
+            ? rig.defaultDrillingFactor
+            : undefined,
+        calculationMethod: method,
+        nwdDrillingSystem:
+          cmdOpts.type === 'drilling' && method === 'nwd' ? drillingSystem : undefined,
+        reamingCount:
+          cmdOpts.type === 'drilling' && method === 'nwd' ? reamingCount : undefined,
         tonMiles: Number(calc.tonMiles.toFixed(4)),
         cumulativeReelTonMiles: 0,
         tonMilesSinceLastSlipAfter: 0,
@@ -666,7 +693,7 @@ export function buildCliProgram(): Command {
           alertRules: snap.alertRules,
           alerts: snap.alerts,
         },
-        '2.0.1',
+        '2.1.0',
       );
       fs.writeFileSync(outFile, text, 'utf8');
       output({ ok: true, filePath: outFile, bytes: Buffer.byteLength(text, 'utf8') }, getOpts().json);

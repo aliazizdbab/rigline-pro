@@ -30,6 +30,8 @@ export type OperationType =
   | 'jarring_fishing'
   | 'custom';
 export type OperationInputMode = 'bha' | 'quick' | 'cycles' | 'manual';
+export type CalculationMethod = 'api_rp_9b' | 'nwd';
+export type NwdDrillingSystem = 'kelly' | 'top_drive';
 export type SlipCutAction = 'slip' | 'slip_and_cut';
 
 export interface WorkspaceMember {
@@ -163,6 +165,9 @@ export interface OperationEntry {
   travelingBlockWeightLbs: number;
   excessBhaWeightLbs: number;
   drillingFactor?: number;
+  calculationMethod?: CalculationMethod;
+  nwdDrillingSystem?: NwdDrillingSystem;
+  reamingCount?: number;
   bhaSections?: BhaSection[];
   cycleCount?: number;
   strokeLengthFt?: number;
@@ -216,6 +221,7 @@ export interface AppPreferences {
   companyName?: string;
   companyLogoDataUrl?: string;
   reportLanguage: Language;
+  calculationMethod?: CalculationMethod;
   agentSafetyMode?: AgentSafetyMode;
   localBridgeEnabled?: boolean;
 }
